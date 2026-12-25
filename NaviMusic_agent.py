@@ -755,6 +755,9 @@ class AgentHandler(BaseHTTPRequestHandler):
         if path == "/car/stream":
             self._car_stream(q)
             return
+        if path == "/car/cover":
+            self._car_cover(q)
+            return
         if path == "/car/unplayable":
             self._json(200, {"code": 200, "items": STORE.bad_items()})
             return
@@ -978,6 +981,173 @@ class AgentHandler(BaseHTTPRequestHandler):
                     sent += len(chunk)
                     remaining -= len(chunk)
         self._count(0, 0, sent + len(range_header))
+
+    def _car_cover(self, q: dict) -> None:
+        """读取本机缓存 MP3 内嵌的 ID3 封面图片；没有则返回 404，由 APK 使用渐变红黑背景。"""
+        song_id = q.get("id", "")
+        if not song_id:
+            self._json(400, {"code": 400, "msg": "缺少 id"})
+            return
+        meta = get_song_meta(song_id)
+        target = Path(STORE.config["cache_dir"]) / song_filename(meta)
+        if not (target.exists() and target.stat().st_size > 1024):
+            self._json(404, {"code": 404, "msg": "音频尚未缓存"})
+            return
+        found = extract_id3_cover(target)
+        if not found:
+            self._json(404, {"code": 404, "msg": "音乐文件无内嵌封面"})
+            return
+        data, mime = found
+        self.send_response(200)
+        self.send_header("Content-Type", mime)
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", "public, max-age=86400")
+        self.send_header("Access-Control-Allow-Origin", "*")
+        self.end_headers()
+        if self.command != "HEAD":
+            self.wfile.write(data)
+        STORE.record(0, len(data), 0)
+
+
+_COVER_CACHE: dict[str, tuple[int, int, bytes, str]] = {}
+_COVER_CACHE_LOCK = threading.Lock()
+
+
+def _syncsafe(b: bytes) -> int:
+    if len(b) < 4:
+        return 0
+    return (b[0] << 21) | (b[1] << 14) | (b[2] << 7) | b[3]
+
+
+def _unsync(raw: bytes) -> bytes:
+    out = bytearray()
+    i = 0
+    while i < len(raw):
+        if raw[i] == 0xFF and i + 1 < len(raw) and raw[i + 1] == 0x00:
+            out.append(0xFF)
+            i += 2
+        else:
+            out.append(raw[i])
+            i += 1
+    return bytes(out)
+
+
+def _skip_term(data: bytes, pos: int, enc: int) -> int:
+    if enc in (1, 2):
+        while pos + 1 < len(data):
+            if data[pos] == 0 and data[pos + 1] == 0:
+                return pos + 2
+            pos += 2
+        return len(data)
+    z = data.find(b"\x00", pos)
+    return len(data) if z < 0 else z + 1
+
+
+def _detect_image_mime(data: bytes) -> str:
+    if data.startswith(b"\xff\xd8\xff"):
+        return "image/jpeg"
+    if data.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "image/png"
+    if data.startswith((b"GIF87a", b"GIF89a")):
+        return "image/gif"
+    if data.startswith(b"BM"):
+        return "image/bmp"
+    if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return "image/webp"
+    return ""
+
+
+def extract_id3_cover(path: Path) -> tuple[bytes, str] | None:
+    """从 MP3 的 ID3v2 APIC/PIC 帧中提取内嵌封面，按文件修改时间缓存。"""
+    try:
+        st = path.stat()
+        key = f"{path}|{int(st.st_mtime)}|{st.st_size}"
+        with _COVER_CACHE_LOCK:
+            hit = _COVER_CACHE.get(key)
+            if hit is not None:
+                return hit[2], hit[3]
+        with path.open("rb") as f:
+            head = f.read(10)
+            if len(head) < 10 or head[:3] != b"ID3":
+                return None
+            ver, flags = head[3], head[5]
+            tag_size = _syncsafe(head[6:10])
+            if tag_size <= 0 or tag_size > 16 * 1024 * 1024:
+                return None
+            tag = f.read(tag_size)
+        if len(tag) < tag_size:
+            return None
+        if flags & 0x80:
+            tag = _unsync(tag)
+        pos = 0
+        if flags & 0x40:
+            if pos + 4 > len(tag):
+                return None
+            if ver >= 4:
+                pos += _syncsafe(tag[pos:pos + 4])
+            else:
+                pos += int.from_bytes(tag[pos:pos + 4], "big") + 4
+        limit = len(tag) - (10 if (flags & 0x10) else 0)
+        fallback = None
+        while pos + 10 <= limit:
+            fid = tag[pos:pos + 4]
+            if fid == b"\x00\x00\x00\x00":
+                break
+            if not all(65 <= c <= 90 or 48 <= c <= 57 for c in fid):
+                break
+            fsz = _syncsafe(tag[pos + 4:pos + 8]) if ver >= 4 else int.from_bytes(tag[pos + 4:pos + 8], "big")
+            fflags = tag[pos + 8:pos + 10]
+            body_start = pos + 10
+            body_end = body_start + fsz
+            if body_end > limit:
+                break
+            pos = body_end
+            body = tag[body_start:body_end]
+            if ver >= 4 and (fflags[1] & 0x01):
+                body = body[4:]
+            if ver >= 4 and (fflags[1] & 0x02):
+                body = _unsync(body)
+            name = fid.decode("ascii")
+            if name == "PIC" and len(body) >= 6:
+                enc = body[0]
+                fmt = body[1:4].decode("latin1", "replace").upper()
+                pictype = body[4]
+                mime = {"JPG": "image/jpeg", "JPEG": "image/jpeg", "PNG": "image/png",
+                        "GIF": "image/gif", "BMP": "image/bmp"}.get(fmt, "")
+                img = body[_skip_term(body, 5, enc):]
+            elif name == "APIC" and len(body) >= 5:
+                enc = body[0]
+                z = body.find(b"\x00", 1)
+                if z < 0 or z + 1 >= len(body):
+                    continue
+                mime = body[1:z].decode("latin1", "replace").lower()
+                pictype = body[z + 1]
+                img = body[_skip_term(body, z + 2, enc):]
+            else:
+                continue
+            if len(img) < 100:
+                continue
+            detected = _detect_image_mime(img)
+            if not detected and not mime.startswith("image/"):
+                continue
+            result = (img, detected or mime or "image/jpeg")
+            if pictype == 3:
+                with _COVER_CACHE_LOCK:
+                    _COVER_CACHE[key] = (int(st.st_mtime), st.st_size, img, result[1])
+                    if len(_COVER_CACHE) > 24:
+                        _COVER_CACHE.clear()
+                return result
+            if fallback is None:
+                fallback = result
+        if fallback is not None:
+            with _COVER_CACHE_LOCK:
+                _COVER_CACHE[key] = (int(st.st_mtime), st.st_size, fallback[0], fallback[1])
+                if len(_COVER_CACHE) > 24:
+                    _COVER_CACHE.clear()
+            return fallback
+    except Exception:
+        return None
+    return None
 
 
 def _int(value, default: int = 0) -> int:

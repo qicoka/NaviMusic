@@ -6,6 +6,8 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.ServiceConnection;
 import android.content.pm.PackageManager;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
@@ -20,6 +22,7 @@ import android.widget.ArrayAdapter;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.ImageButton;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ListView;
 import android.widget.TextView;
@@ -33,7 +36,11 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+
+import okhttp3.Request;
+import okhttp3.Response;
 
 public class MainActivity extends android.app.Activity {
     private static final int REQ_PERMISSIONS = 1001;
@@ -58,6 +65,12 @@ public class MainActivity extends android.app.Activity {
     private ImageButton playBtn;
     private ImageButton nextBtn;
     private View root;
+    private ImageView coverBg;
+    private View coverScrim;
+    private Bitmap currentCover;
+    private String coverSongId = "";
+    private int coverGeneration = 0;
+    private final ExecutorService coverIo = Executors.newSingleThreadExecutor();
     private int lastHeight = 0;
 
     private FrameLayout searchOverlay;
@@ -76,9 +89,13 @@ public class MainActivity extends android.app.Activity {
         @Override public void onSongChanged(Song song) {
             songTitle.setText(song == null ? getString(R.string.unknown_song) : song.name);
             songArtist.setText(song == null ? getString(R.string.unknown_artist) : song.artist);
+            coverSongId = "";
+            clearCover();
+            loadCover(song);
         }
         @Override public void onPlayStateChanged(boolean playing) {
             playBtn.setImageResource(playing ? R.drawable.ic_pause : R.drawable.ic_play);
+            if (playing) loadCover(service == null ? null : service.current());
         }
         @Override public void onLyricsChanged(Lyrics l) {
             renderLyrics(l);
@@ -118,6 +135,8 @@ public class MainActivity extends android.app.Activity {
         setContentView(R.layout.activity_main);
 
         root = findViewById(R.id.root);
+        coverBg = findViewById(R.id.coverBg);
+        coverScrim = findViewById(R.id.coverScrim);
         songTitle = findViewById(R.id.songTitle);
         songArtist = findViewById(R.id.songArtist);
         lyricPrev = findViewById(R.id.lyricPrev);
@@ -296,6 +315,72 @@ public class MainActivity extends android.app.Activity {
         modeBtn.setImageResource(icons[Prefs.playMode(this)]);
     }
 
+    private void loadCover(final Song song) {
+        if (coverBg == null || song == null || song.id.isEmpty()) return;
+        final String id = song.id;
+        if (coverSongId.equals(id) && coverBg.getVisibility() == View.VISIBLE) return;
+        final int gen = ++coverGeneration;
+        coverIo.execute(() -> {
+            byte[] image = null;
+            try {
+                String url = Api.url(this, "car/cover?id=" + id);
+                String token = Prefs.token(this);
+                if (!token.isEmpty()) url += "&token=" + android.net.Uri.encode(token);
+                try (Response resp = Api.clientForSave(this).newCall(
+                        new Request.Builder().url(url).build()).execute()) {
+                    String ct = resp.header("Content-Type", "");
+                    if (resp.isSuccessful() && ct != null && ct.startsWith("image/")
+                            && resp.body() != null) {
+                        image = resp.body().bytes();
+                    }
+                }
+            } catch (Exception ignored) {}
+            final byte[] data = image;
+            ticker.post(() -> {
+                if (gen != coverGeneration) return;
+                if (data == null || data.length < 100) { clearCover(); return; }
+                Bitmap bmp = decodeCover(data);
+                if (bmp == null) { clearCover(); return; }
+                Bitmap old = currentCover;
+                currentCover = bmp;
+                coverBg.setImageBitmap(bmp);
+                coverBg.setVisibility(View.VISIBLE);
+                coverScrim.setVisibility(View.VISIBLE);
+                coverSongId = id;
+                if (old != null && old != bmp) old.recycle();
+            });
+        });
+    }
+
+    private Bitmap decodeCover(byte[] data) {
+        try {
+            BitmapFactory.Options bounds = new BitmapFactory.Options();
+            bounds.inJustDecodeBounds = true;
+            BitmapFactory.decodeByteArray(data, 0, data.length, bounds);
+            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null;
+            int max = Math.min(getResources().getDisplayMetrics().widthPixels, 1440);
+            int sample = 1;
+            while (bounds.outWidth / sample > max || bounds.outHeight / sample > max) sample *= 2;
+            BitmapFactory.Options opt = new BitmapFactory.Options();
+            opt.inSampleSize = sample;
+            return BitmapFactory.decodeByteArray(data, 0, data.length, opt);
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private void clearCover() {
+        coverGeneration++;
+        coverSongId = "";
+        coverBg.setImageBitmap(null);
+        coverBg.setVisibility(View.GONE);
+        coverScrim.setVisibility(View.GONE);
+        if (currentCover != null) {
+            try { currentCover.recycle(); } catch (Exception ignored) {}
+            currentCover = null;
+        }
+    }
+
     private void applyDynamicLayout(int heightPx) {
         float hDp = heightPx / getResources().getDisplayMetrics().density;
         boolean compact = hDp < 320;
@@ -407,6 +492,12 @@ public class MainActivity extends android.app.Activity {
     protected void onDestroy() {
         super.onDestroy();
         ticker.removeCallbacksAndMessages(null);
+        coverGeneration++;
+        coverIo.shutdownNow();
+        if (currentCover != null) {
+            try { currentCover.recycle(); } catch (Exception ignored) {}
+            currentCover = null;
+        }
         if (bound && service != null) {
             service.unregister(callback);
             unbindService(conn);
