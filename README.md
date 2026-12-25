@@ -1,4 +1,4 @@
-# NaviMusic 1.05
+# NaviMusic 1.06
 
 车载极简音乐播放器，面向 Android 7.0（minSdk 24）及以上，配合手机支架与地图分屏使用。应用显示名与包名统一为 `NaviMusic` / `com.navimusic`，本地 PC 服务、缓存目录与数据库均以 `NaviMusic` 命名。
 
@@ -6,10 +6,11 @@ NaviMusic 由两部分组成：手机端 APK 只保存访问 Token、播放状�
 
 ## 版本与提交规则
 
-当前版本 `1.05`（`versionCode 6`）。此后每次代码修改，`versionName` 递增 `0.01`（如 `1.06`、`1.07`），`versionCode` 加 1，更新 APK 文件名 `NaviMusic-<版本>.apk`，然后提交并推送 GitHub，并在 Releases 发布对应 APK 附件，提交信息写明变更点。README 的版本记录同步更新。
+当前版本 `1.06`（`versionCode 7`）。此后每次代码修改，`versionName` 递增 `0.01`（如 `1.07`、`1.08`），`versionCode` 加 1，更新 APK 文件名 `NaviMusic-<版本>.apk`，然后提交并推送 GitHub，并在 Releases 发布对应 APK 附件，提交信息写明变更点。README 的版本记录同步更新。
 
 | 版本 | 说明 |
 |---|---|
+| 1.06 | 歌单页顶部置顶「我的收藏」「我的喜欢」「我收藏的」「我创建的歌单」四个入口，数据来自网易云账号「我的」歌单（`/car/my_playlists`） |
 | 1.05 | 底部「当前播放列表」与「播放模式」按钮分别锚定到屏幕左右边缘，中间三键保持居中 |
 | 1.04 | 首页顶部新增漂浮搜索浮层（`/car/search`，搜出歌曲点击即播、顶部「播放全部」）；上一曲左侧新增当前播放列表入口，下一曲右侧为顺序/单曲/乱序模式图标；修复通知栏点击打开 App |
 | 1.03 | 移除公开仓库中的真实域名与 Token，改为占位符；Release 发布安装包 |
@@ -27,7 +28,7 @@ NaviMusic 由两部分组成：手机端 APK 只保存访问 Token、播放状�
 
 | 文件 | 作用 |
 |---|---|
-| `NaviMusic-1.05.apk` | 手机端安装包（版本 1.05，亦发布在 GitHub Releases） |
+| `NaviMusic-1.06.apk` | 手机端安装包（版本 1.06，亦发布在 GitHub Releases） |
 | `app/` | Android 工程源码（Java、布局、矢量图标、Manifest） |
 | `NaviMusic_agent.py` | PC 端常驻 Agent，监听 `*:30488`，提供 `/car/*`、30 天流量 GUI、不可播放列表与重检 |
 | `NaviMusic_config.json` | Agent 本地配置（Token、Cookie、上游端口、音质、缓存目录；含登录态，已加入 `.gitignore`） |
@@ -67,7 +68,7 @@ GUI 包含近 30 天每日流量图（API 与音频分开统计）、近 30 天�
 
 ### 4. 手机安装与设置
 
-从 GitHub Releases 下载 `NaviMusic-1.05.apk`（或使用本仓库同名文件）安装，包名 `com.navimusic`。首次安装若提示 `INSTALL_FAILED_USER_RESTRICTED`，在小米手机「设置 → 开发者选项 → USB 安装（通过 USB 安装应用）」开启并在弹窗点允许；其他品牌需允许「安装未知应用」。
+从 GitHub Releases 下载 `NaviMusic-1.06.apk`（或使用本仓库同名文件）安装，包名 `com.navimusic`。首次安装若提示 `INSTALL_FAILED_USER_RESTRICTED`，在小米手机「设置 → 开发者选项 → USB 安装（通过 USB 安装应用）」开启并在弹窗点允许；其他品牌需允许「安装未知应用」。
 
 打开 NaviMusic → 右上角齿轮进入设置：
 

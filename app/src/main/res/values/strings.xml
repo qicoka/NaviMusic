@@ -4,7 +4,7 @@
     <string name="api_url_label">远端 API 地址</string>
     <string name="token_label">访问密钥 X-Player-Token</string>
     <string name="test_connection">测试连接</string>
-    <string name="categories_title">歌单（点播率前 100）</string>
+    <string name="categories_title">歌单</string>
     <string name="auto_save">播放后保存到本地（歌手-歌曲.mp3）</string>
     <string name="wifi_only">仅 Wi-Fi 下载</string>
     <string name="prev_page">‹ 上一页</string>

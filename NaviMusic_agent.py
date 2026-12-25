@@ -117,10 +117,11 @@ class Store:
                     data.setdefault("songs", {})
                     data.setdefault("meta", {})
                     data.setdefault("hot_playlists", {})
+                    data.setdefault("my_playlists", {})
                     return data
             except (OSError, json.JSONDecodeError):
                 pass
-        return {"playlists": {}, "songs": {}, "meta": {}, "hot_playlists": {}}
+        return {"playlists": {}, "songs": {}, "meta": {}, "hot_playlists": {}, "my_playlists": {}}
 
     def save_cache(self) -> None:
         with self.cache_lock:
@@ -406,6 +407,63 @@ def fetch_hot_playlists() -> list[dict]:
     return playlists
 
 
+def fetch_my_playlists() -> tuple[str, list[dict]]:
+    """网易云账号「我的」里的全部歌单（我喜欢的音乐 + 我创建的 + 我收藏的），缓存 10 分钟。"""
+    uid = str(STORE.config.get("uid", ""))
+    if not uid:
+        acc = upstream_json("/user/account")
+        profile = acc.get("profile") or {}
+        uid = str(profile.get("userId", ""))
+        if uid:
+            STORE.config["uid"] = uid
+            STORE.save_config()
+    with STORE.cache_lock:
+        cached = STORE.cache.setdefault("my_playlists", {}).get(uid)
+        if cached and time.time() - cached.get("ts", 0) < 600:
+            return uid, cached["data"]
+    raw: list[dict] = []
+    offset = 0
+    while True:
+        data = upstream_json(
+            "/user/playlist", {"uid": uid, "limit": 100, "offset": offset}
+        )
+        batch = data.get("playlist") or data.get("playlists") or []
+        raw.extend(batch)
+        if not data.get("more") or len(batch) < 100 or len(raw) >= 1000:
+            break
+        offset += 100
+    playlists: list[dict] = []
+    for p in raw:
+        if not p.get("id"):
+            continue
+        creator_id = str((p.get("creator") or {}).get("userId", ""))
+        name = p.get("name", "")
+        subscribed = bool(p.get("subscribed")) or (bool(creator_id) and creator_id != uid)
+        is_liked = (
+            _int(p.get("specialType")) == 5
+            or str(p.get("id")) == uid
+            or "喜欢的音乐" in name
+        )
+        is_mine = not subscribed and not is_liked and (not creator_id or creator_id == uid)
+        playlists.append({
+            "id": str(p.get("id")),
+            "name": name,
+            "playCount": _int(p.get("playCount")),
+            "subscribedCount": _int(p.get("subscribedCount")),
+            "trackCount": _int(p.get("trackCount")),
+            "isMine": bool(is_mine),
+            "isLiked": bool(is_liked),
+            "isSubscribed": bool(subscribed),
+            "creatorId": creator_id,
+        })
+    with STORE.cache_lock:
+        STORE.cache.setdefault("my_playlists", {})[uid] = {
+            "ts": time.time(), "data": playlists
+        }
+        STORE.save_cache()
+    return uid, playlists
+
+
 def fetch_playlist_songs(playlist_id: str) -> list[dict]:
     """拉取歌单全部歌曲（上限 1000 首，缓存 30 分钟）。"""
     key = str(playlist_id)
@@ -635,6 +693,33 @@ class AgentHandler(BaseHTTPRequestHandler):
             self._json(200, page_slice(
                 fetch_hot_playlists(), _int(q.get("page"), 1), _int(q.get("size"), 20)
             ))
+            return
+        if path == "/car/my_playlists":
+            uid, all_pl = fetch_my_playlists()
+            group = q.get("group", "all")
+            if group == "created":
+                items = [p for p in all_pl if p["isMine"]]
+            elif group == "subscribed":
+                items = [p for p in all_pl if p["isSubscribed"]]
+            elif group == "liked":
+                items = [p for p in all_pl if p["isLiked"]]
+            else:
+                items = all_pl
+            result = page_slice(items, _int(q.get("page"), 1), _int(q.get("size"), 100))
+            liked_id = next((p["id"] for p in all_pl if p["isLiked"]), "")
+            result.update({
+                "uid": uid,
+                "likedId": liked_id,
+                "named": {
+                    "我的收藏": next((p["id"] for p in all_pl if p["name"] == "我的收藏"), ""),
+                    "我的喜欢": next((p["id"] for p in all_pl if p["name"] == "我的喜欢"), ""),
+                },
+                "counts": {
+                    "created": sum(1 for p in all_pl if p["isMine"]),
+                    "subscribed": sum(1 for p in all_pl if p["isSubscribed"]),
+                },
+            })
+            self._json(200, result)
             return
         if path == "/car/playlist_songs":
             pid = q.get("id") or q.get("playlistId")

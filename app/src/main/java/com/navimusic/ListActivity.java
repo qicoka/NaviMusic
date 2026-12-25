@@ -25,6 +25,7 @@ import java.util.concurrent.Executors;
 public class ListActivity extends android.app.Activity {
     private String mode = "top100";
     private String cat = "全部";
+    private String group = "all";
     private String playlistId = "";
     private int page = 1;
     private int pages = 1;
@@ -48,6 +49,8 @@ public class ListActivity extends android.app.Activity {
         if (cat == null) cat = "全部";
         playlistId = getIntent().getStringExtra("playlistId");
         if (playlistId == null) playlistId = "";
+        group = getIntent().getStringExtra("group");
+        if (group == null) group = "all";
         String title = getIntent().getStringExtra("title");
         ((TextView) findViewById(R.id.titleText)).setText(title == null ? "曲库" : title);
         page = getIntent().getIntExtra("page", 1);
@@ -65,7 +68,7 @@ public class ListActivity extends android.app.Activity {
         playAllBtn.setOnClickListener(v -> playQueue(new ArrayList<>(songs), 0));
 
         list.setOnItemClickListener((parent, view, pos, id) -> {
-            if ("playlists".equals(mode)) {
+            if ("playlists".equals(mode) || "my_playlists".equals(mode)) {
                 JSONObject pl = playlists.get(pos);
                 Intent i = new Intent(this, ListActivity.class);
                 i.putExtra("mode", "songs");
@@ -112,6 +115,10 @@ public class ListActivity extends android.app.Activity {
                         path = "car/playlists";
                         p.put("cat", cat);
                         break;
+                    case "my_playlists":
+                        path = "car/my_playlists";
+                        p.put("group", group);
+                        break;
                     case "songs":
                         path = "car/playlist_songs";
                         p.put("id", playlistId);
@@ -128,10 +135,13 @@ public class ListActivity extends android.app.Activity {
                 for (int i = 0; i < arr.length(); i++) {
                     JSONObject item = arr.optJSONObject(i);
                     if (item == null) continue;
-                    if ("playlists".equals(mode)) {
+                    if ("playlists".equals(mode) || "my_playlists".equals(mode)) {
                         newPlaylists.add(item);
-                        newLabels.add((i + 1) + ".  " + item.optString("name")
-                                + "  (收藏 " + item.optLong("subscribedCount") / 10000 + "w)");
+                        long subs = item.optLong("subscribedCount");
+                        String extra = subs > 0
+                                ? "收藏 " + subs / 10000 + "w"
+                                : item.optInt("trackCount") + " 首";
+                        newLabels.add((i + 1) + ".  " + item.optString("name") + "  (" + extra + ")");
                     } else {
                         Song s = Song.fromJson(item);
                         newSongs.add(s);
