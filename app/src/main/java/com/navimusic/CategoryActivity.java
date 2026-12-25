@@ -34,6 +34,7 @@ public class CategoryActivity extends android.app.Activity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_category);
+        SystemBars.apply(this);
         list = findViewById(R.id.grid);
         pageText = findViewById(R.id.pageText);
         btnMyLiked = findViewById(R.id.btnMyLiked);

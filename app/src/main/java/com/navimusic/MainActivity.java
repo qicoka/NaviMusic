@@ -133,6 +133,7 @@ public class MainActivity extends android.app.Activity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_main);
+        SystemBars.apply(this);
 
         root = findViewById(R.id.root);
         coverBg = findViewById(R.id.coverBg);
@@ -474,8 +475,21 @@ public class MainActivity extends android.app.Activity {
     }
 
     @Override
+    public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        if (hasFocus) SystemBars.apply(this);
+    }
+
+    @Override
+    public void onConfigurationChanged(android.content.res.Configuration newConfig) {
+        super.onConfigurationChanged(newConfig);
+        SystemBars.apply(this);
+    }
+
+    @Override
     protected void onResume() {
         super.onResume();
+        SystemBars.apply(this);
         if (service != null) service.refreshBadIds();
     }
 

@@ -42,6 +42,7 @@ public class ListActivity extends android.app.Activity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_list);
+        SystemBars.apply(this);
 
         mode = getIntent().getStringExtra("mode");
         if (mode == null) mode = "top100";

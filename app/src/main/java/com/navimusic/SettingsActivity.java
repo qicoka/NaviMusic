@@ -29,6 +29,7 @@ public class SettingsActivity extends android.app.Activity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_settings);
+        SystemBars.apply(this);
 
         apiInput = findViewById(R.id.apiInput);
         tokenInput = findViewById(R.id.tokenInput);

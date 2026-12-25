@@ -38,6 +38,7 @@ public class QueueActivity extends android.app.Activity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_queue);
+        SystemBars.apply(this);
         list = findViewById(R.id.list);
         adapter = new ArrayAdapter<>(this, R.layout.item_text, R.id.itemText, labels);
         list.setAdapter(adapter);
