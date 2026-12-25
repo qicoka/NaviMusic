@@ -150,8 +150,6 @@ public class MainActivity extends android.app.Activity {
             Prefs.playMode(this, nextMode);
             applyModeIcon();
             if (service != null) service.setPlayMode(nextMode);
-            String[] names = {"顺序播放", "单曲循环", "乱序播放"};
-            Toast.makeText(this, names[nextMode], Toast.LENGTH_SHORT).show();
         });
         likeBtn.setOnClickListener(v -> { if (service != null) service.toggleLike(); });
         settingsBtn.setOnClickListener(v -> startActivity(new Intent(this, SettingsActivity.class)));

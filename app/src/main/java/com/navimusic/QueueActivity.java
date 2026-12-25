@@ -10,7 +10,6 @@ import android.view.View;
 import android.widget.ArrayAdapter;
 import android.widget.ListView;
 import android.widget.TextView;
-import android.widget.Toast;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -45,7 +44,6 @@ public class QueueActivity extends android.app.Activity {
         list.setOnItemClickListener((parent, view, pos, id) -> {
             if (service == null || pos >= songs.size()) return;
             service.playAt(pos);
-            Toast.makeText(this, "正在播放：" + songs.get(pos).display(), Toast.LENGTH_SHORT).show();
             finish();
         });
         bindService(new Intent(this, PlaybackService.class), conn, Context.BIND_AUTO_CREATE);
