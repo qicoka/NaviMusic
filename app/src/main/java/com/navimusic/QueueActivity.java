@@ -59,7 +59,8 @@ public class QueueActivity extends android.app.Activity {
         labels.clear();
         for (int i = 0; i < q.size(); i++) {
             Song s = q.get(i);
-            labels.add(String.format("%s%02d  %s", i == cur ? "▶ " : "   ", i + 1, s.display()));
+            labels.add(String.format("%s%02d  %s%s", i == cur ? "▶ " : "   ", i + 1,
+                    s.display(), s.isLocal() ? "  [本地]" : ""));
         }
         ((TextView) findViewById(R.id.titleText))
                 .setText("当前播放列表（" + q.size() + " 首）");

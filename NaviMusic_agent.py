@@ -94,11 +94,23 @@ class Store:
         cfg = default_config()
         if CONFIG_PATH.exists():
             try:
-                cfg.update(json.loads(CONFIG_PATH.read_text(encoding="utf-8")))
+                saved = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
+                if isinstance(saved, dict):
+                    cfg.update(saved)
             except (OSError, json.JSONDecodeError):
                 pass
         if not cfg.get("token"):
             cfg["token"] = secrets.token_hex(12)
+        # 旧目录「车载音乐播放器」已合并到本目录，自动迁移历史 cache_dir
+        cache_dir = str(cfg.get("cache_dir") or "")
+        if "车载音乐播放器" in cache_dir:
+            cfg["cache_dir"] = str(BASE_DIR / "Music" / "NaviMusic")
+            try:
+                CONFIG_PATH.write_text(
+                    json.dumps(cfg, ensure_ascii=False, indent=2), encoding="utf-8"
+                )
+            except OSError:
+                pass
         return cfg
 
     def save_config(self) -> None:

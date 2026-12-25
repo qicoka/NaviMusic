@@ -317,7 +317,10 @@ public class MainActivity extends android.app.Activity {
     }
 
     private void loadCover(final Song song) {
-        if (coverBg == null || song == null || song.id.isEmpty()) return;
+        if (coverBg == null || song == null || song.id.isEmpty() || song.isLocal()) {
+            clearCover();
+            return;
+        }
         final String id = song.id;
         if (coverSongId.equals(id) && coverBg.getVisibility() == View.VISIBLE) return;
         final int gen = ++coverGeneration;

@@ -60,6 +60,9 @@ public class PlaybackService extends Service {
     private static final String CHANNEL = "alger_car_playback";
     private static final int NOTIFY_ID = 1;
     private static final int MEDIA_ERR_ABORTED = -38;
+    private static final int SERVER_FAIL_INTERLEAVE = 3;
+    private static final int SERVER_SONGS_PER_LOCAL = 3;
+    private static final int SERVER_RECOVERY_STREAK = 6;
 
     public interface Callback {
         void onSongChanged(Song song);
@@ -94,6 +97,10 @@ public class PlaybackService extends Service {
     private int pendingSeek = 0;
     private int playGeneration = 0;
     private int skipStreak = 0;
+    private int serverFailStreak = 0;
+    private int serverSuccessStreak = 0;
+    private boolean localInterleave = false;
+    private volatile List<Song> localSongs = new ArrayList<>();
     private Runnable watchdog = null;
     private final Set<String> badIds = new HashSet<>();
     private volatile boolean badLoaded = false;
@@ -197,6 +204,11 @@ public class PlaybackService extends Service {
         main.postDelayed(sleepChecker, 1000);
         sleepDeadline = Prefs.sleepDeadline(this);
         loadBadIds();
+        io.execute(this::loadLocalSongs);
+    }
+
+    private void loadLocalSongs() {
+        localSongs = LocalMusic.load(this);
     }
 
     private void createChannel() {
@@ -306,14 +318,113 @@ public class PlaybackService extends Service {
     }
 
     public void setQueue(List<Song> songs, int startIndex) {
-        queue = songs == null ? new ArrayList<>() : new ArrayList<>(songs);
+        List<Song> base = songs == null ? new ArrayList<>() : new ArrayList<>(songs);
+        queue = maybeMixQueue(base, startIndex);
         play(startIndex);
     }
 
     public void restore(List<Song> songs, int startIndex, int position) {
         if (songs == null || songs.isEmpty()) return;
-        queue = new ArrayList<>(songs);
+        List<Song> saved = new ArrayList<>(songs);
+        boolean hasLocal = false;
+        for (Song s : saved) if (s != null && s.isLocal()) { hasLocal = true; break; }
+        if (localInterleave && !hasLocal) {
+            queue = maybeMixQueue(saved, startIndex);
+        } else if (!localInterleave && hasLocal) {
+            queue = saved;
+            startIndex = stripLocal(queue, startIndex);
+        } else {
+            queue = saved;
+        }
         play(startIndex, position);
+    }
+
+    /** 从播放队列中移除本地穿插歌曲，返回调整后的当前索引。 */
+    private static int stripLocal(List<Song> in, int atIndex) {
+        int removedBefore = 0;
+        List<Song> out = new ArrayList<>();
+        for (int i = 0; i < in.size(); i++) {
+            Song s = in.get(i);
+            if (s == null) continue;
+            if (s.isLocal()) {
+                if (i < atIndex) removedBefore++;
+            } else {
+                out.add(s);
+            }
+        }
+        in.clear();
+        in.addAll(out);
+        return Math.max(0, Math.min(atIndex - removedBefore, Math.max(0, out.size() - 1)));
+    }
+
+    /** 按「1 首本地 + 3 首服务器」在 afterPos 之后插入本地已下载歌曲。 */
+    private List<Song> maybeMixQueue(List<Song> base, int afterPos) {
+        List<Song> clean = new ArrayList<>();
+        for (Song s : base) if (s != null && !s.isLocal()) clean.add(s);
+        if (!localInterleave || clean.isEmpty()) return clean;
+        List<Song> locals = localSongs;
+        if (locals.isEmpty()) {
+            locals = LocalMusic.load(this);
+            localSongs = locals;
+        }
+        if (locals.isEmpty()) {
+            Api.log("local interleave enabled but no local songs found");
+            return clean;
+        }
+        List<Song> out = new ArrayList<>();
+        int pick = 0;
+        int sinceLocal = 0;
+        if (afterPos < 0) {
+            out.add(locals.get(0));
+            pick = 1;
+        }
+        for (int i = 0; i < clean.size(); i++) {
+            out.add(clean.get(i));
+            if (i == afterPos) {
+                out.add(locals.get(pick++ % locals.size()));
+                sinceLocal = 0;
+            } else if (i > afterPos) {
+                sinceLocal++;
+                if (sinceLocal >= SERVER_SONGS_PER_LOCAL) {
+                    out.add(locals.get(pick++ % locals.size()));
+                    sinceLocal = 0;
+                }
+            }
+        }
+        return out;
+    }
+
+    private void onServerConnectionFail() {
+        serverFailStreak++;
+        serverSuccessStreak = 0;
+        if (serverFailStreak <= SERVER_FAIL_INTERLEAVE || localInterleave) return;
+        List<Song> locals = localSongs;
+        if (locals.isEmpty()) {
+            locals = LocalMusic.load(this);
+            localSongs = locals;
+        }
+        if (locals.isEmpty()) {
+            Api.log("server failed " + serverFailStreak + " times, no local songs");
+            return;
+        }
+        localInterleave = true;
+        queue = maybeMixQueue(queue, index);
+        notifyError("服务器连续连接失败，已切换为本地与服务器交替播放");
+    }
+
+    private void onServerOk() {
+        serverFailStreak = 0;
+        if (!localInterleave) return;
+        serverSuccessStreak++;
+        if (serverSuccessStreak < SERVER_RECOVERY_STREAK) return;
+        localInterleave = false;
+        serverSuccessStreak = 0;
+        int[] idx = {index};
+        List<Song> clean = new ArrayList<>(queue);
+        idx[0] = stripLocal(clean, index);
+        queue = clean;
+        index = idx[0];
+        Api.log("server recovered, local interleave disabled");
     }
 
     private void saveState() {
@@ -363,7 +474,7 @@ public class PlaybackService extends Service {
     }
 
     private void markBadOnAgent(final Song s, final String reason) {
-        if (s == null || s.id.isEmpty()) return;
+        if (s == null || s.id.isEmpty() || s.isLocal()) return;
         synchronized (badIds) { badIds.add(s.id); }
         io.execute(() -> {
             try {
@@ -377,7 +488,7 @@ public class PlaybackService extends Service {
     }
 
     private void unmarkBadOnAgent(final Song s) {
-        if (s == null || s.id.isEmpty()) return;
+        if (s == null || s.id.isEmpty() || s.isLocal()) return;
         io.execute(() -> {
             try {
                 Api.getJson(this, "car/unmark_bad", params("id", s.id));
@@ -424,7 +535,7 @@ public class PlaybackService extends Service {
         if (queue.isEmpty()) return;
         int n = queue.size();
         int start;
-        if (Prefs.playMode(this) == Prefs.MODE_SHUFFLE && n > 1) {
+        if (Prefs.playMode(this) == Prefs.MODE_SHUFFLE && n > 1 && !localInterleave) {
             start = (int) (Math.random() * n);
             if (start == index) start = (start + 1 + (int) (Math.random() * (n - 1))) % n;
         } else {
@@ -497,6 +608,12 @@ public class PlaybackService extends Service {
 
     private void handlePlaybackFailure(final int gen, final Song s,
                                        final String reason, final boolean authError) {
+        handlePlaybackFailure(gen, s, reason, authError, s != null && !s.isLocal());
+    }
+
+    private void handlePlaybackFailure(final int gen, final Song s,
+                                       final String reason, final boolean authError,
+                                       final boolean connectionError) {
         if (gen != playGeneration) return;
         cancelWatchdog();
         ready = false;
@@ -508,33 +625,59 @@ public class PlaybackService extends Service {
             notifyError("访问密钥无效，请在设置页检查 X-Player-Token");
             return;
         }
-        synchronized (badIds) { badIds.add(s.id); }
-        markBadOnAgent(s, reason);
+        if (s.isLocal()) {
+            if (skipStreak >= Math.max(1, queue.size())) {
+                notifyError("本地歌曲连续播放异常，已暂停");
+                saveState();
+                return;
+            }
+            skipStreak++;
+            notifyError("本地歌曲播放失败，即将播放下一曲");
+            next();
+            return;
+        }
+        if (connectionError) {
+            onServerConnectionFail();
+        } else {
+            synchronized (badIds) { badIds.add(s.id); }
+            markBadOnAgent(s, reason);
+        }
         if (skipStreak >= queue.size()) {
-            notifyError("连续多曲播放异常，已暂停，请在 PC Agent 重检");
+            notifyError(connectionError ? "无法连接服务器，已暂停" : "连续多曲播放异常，已暂停，请在 PC Agent 重检");
             saveState();
             return;
         }
         skipStreak++;
-        notifyError("该曲异常，即将播放下一曲");
+        notifyError(connectionError
+                ? (localInterleave ? "服务器连接失败，改播本地已下载音乐" : "服务器连接失败，尝试下一曲")
+                : "该曲异常，即将播放下一曲");
         next();
     }
 
     private void startWatchdog(final int gen, final Song s) {
         cancelWatchdog();
+        final int timeoutMs = s.isLocal() ? 10000 : 5000;
         watchdog = () -> {
             if (gen != playGeneration) return;
             Song cur = current();
             if (cur == null || !s.id.equals(cur.id)) return;
             try { player.reset(); } catch (Exception ignored) {}
-            handlePlaybackFailure(gen, s, "5 秒无响应", false);
+            handlePlaybackFailure(gen, s, (timeoutMs / 1000) + " 秒无响应", false, !s.isLocal());
         };
-        main.postDelayed(watchdog, 5000);
+        main.postDelayed(watchdog, timeoutMs);
     }
 
     private void precheckAndPlay(int gen, Song s, String url, int seekMs) {
+        if (s.isLocal()) {
+            main.post(() -> {
+                if (gen != playGeneration || current() == null || !s.id.equals(current().id)) return;
+                startPlayback(gen, s, s.localUri, seekMs);
+            });
+            return;
+        }
         String reason = null;
         boolean authError = false;
+        boolean connectionError = false;
         try (Response resp = Api.clientForSave(this).newCall(
                 new Request.Builder().url(url).head().build()).execute()) {
             String ct = resp.header("Content-Type", "");
@@ -542,18 +685,22 @@ public class PlaybackService extends Service {
                 String body = resp.body() == null ? "" : resp.body().string();
                 reason = describeAudioError(resp.code(), body);
                 authError = resp.code() == 401;
+                connectionError = resp.code() >= 500;
             }
         } catch (Exception e) {
             reason = "无法连接音频源: " + e.getMessage();
+            connectionError = true;
         }
         final String err = reason;
         final boolean isAuthError = authError;
+        final boolean isConnectionError = connectionError;
         main.post(() -> {
             if (gen != playGeneration || current() == null || !s.id.equals(current().id)) return;
             if (err != null) {
-                handlePlaybackFailure(gen, s, err, isAuthError);
+                handlePlaybackFailure(gen, s, err, isAuthError, isConnectionError);
                 return;
             }
+            onServerOk();
             startPlayback(gen, s, url, seekMs);
         });
     }
@@ -576,11 +723,12 @@ public class PlaybackService extends Service {
             startWatchdog(gen, s);
             player.prepareAsync();
         } catch (Exception e) {
-            handlePlaybackFailure(gen, s, "无法连接音频源: " + e.getMessage(), false);
+            handlePlaybackFailure(gen, s, "无法连接音频源: " + e.getMessage(), false, !s.isLocal());
         }
     }
 
     private void loadLyrics(Song s) {
+        if (s.isLocal()) return;
         try {
             JSONObject o = Api.getJson(this, "car/lyric", params("id", s.id));
             String text = Api.string(o, "lrc.lyric");
@@ -596,6 +744,7 @@ public class PlaybackService extends Service {
     }
 
     private void checkLiked(Song s) {
+        if (s.isLocal()) return;
         try {
             JSONObject o = Api.getJson(this, "car/isliked", params("id", s.id));
             final boolean foundFinal = o.optBoolean("liked", false);
@@ -610,7 +759,7 @@ public class PlaybackService extends Service {
 
     public void toggleLike() {
         final Song s = current();
-        if (s == null || s.id.isEmpty()) {
+        if (s == null || s.id.isEmpty() || s.isLocal()) {
             notifyError("当前没有可喜欢的歌曲");
             return;
         }
@@ -640,7 +789,7 @@ public class PlaybackService extends Service {
     }
 
     private void maybeSaveLocal(Song s) {
-        if (!Prefs.autoSave(this) || s == null || s.id.isEmpty()) return;
+        if (!Prefs.autoSave(this) || s == null || s.id.isEmpty() || s.isLocal()) return;
         if (Prefs.wifiOnly(this) && !isWifi()) return;
         final String name = s.safeFileName();
         if (Prefs.hasLocal(this, name)) return;
@@ -657,6 +806,7 @@ public class PlaybackService extends Service {
                     savePublicFile(name, body);
                 }
                 Prefs.markLocal(this, name);
+                loadLocalSongs();
             } catch (Exception e) {
                 Api.log("save local failed: " + e.getMessage());
             }
@@ -802,6 +952,7 @@ public class PlaybackService extends Service {
     }
 
     private String streamUrl(Song s) {
+        if (s.isLocal()) return s.localUri;
         String url = Api.url(this, "car/stream?id=" + s.id);
         String token = Prefs.token(this);
         if (!token.isEmpty()) {

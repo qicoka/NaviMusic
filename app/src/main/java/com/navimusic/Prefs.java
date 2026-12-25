@@ -85,6 +85,7 @@ public final class Prefs {
                     o.put("id", s.id == null ? "" : s.id);
                     o.put("name", s.name == null ? "" : s.name);
                     o.put("artist", s.artist == null ? "" : s.artist);
+                    if (s.isLocal()) o.put("localUri", s.localUri);
                     arr.put(o);
                 } catch (Exception ignored) {}
             }
@@ -102,7 +103,8 @@ public final class Prefs {
             JSONArray arr = new JSONArray(sp(c).getString(KEY_QUEUE, "[]"));
             for (int i = 0; i < arr.length(); i++) {
                 JSONObject o = arr.optJSONObject(i);
-                if (o != null) out.add(new Song(o.optString("id"), o.optString("name"), o.optString("artist")));
+                if (o != null) out.add(new Song(o.optString("id"), o.optString("name"),
+                        o.optString("artist"), o.optString("localUri", "")));
             }
         } catch (Exception ignored) {}
         return out;

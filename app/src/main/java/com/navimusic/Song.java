@@ -7,11 +7,21 @@ public class Song {
     public String id;
     public String name;
     public String artist;
+    public String localUri;
 
     public Song(String id, String name, String artist) {
+        this(id, name, artist, "");
+    }
+
+    public Song(String id, String name, String artist, String localUri) {
         this.id = id;
         this.name = name;
         this.artist = artist;
+        this.localUri = localUri == null ? "" : localUri;
+    }
+
+    public boolean isLocal() {
+        return !localUri.isEmpty();
     }
 
     public static Song fromJson(JSONObject o) {
@@ -29,7 +39,7 @@ public class Song {
                 if (obj instanceof String) artist = (String) obj;
                 else if (obj instanceof JSONObject) artist = ((JSONObject) obj).optString("name", artist);
             }
-            return new Song(id, name, artist);
+            return new Song(id, name, artist, o.optString("localUri", ""));
         } catch (Exception e) {
             return new Song("", "未知歌曲", "未知歌手");
         }
