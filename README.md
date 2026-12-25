@@ -1,4 +1,4 @@
-# NaviMusic 1.15
+# NaviMusic 1.17
 
 车载极简音乐播放器，面向 Android 7.0（minSdk 24）及以上，配合手机支架与地图分屏使用。应用显示名与包名统一为 `NaviMusic` / `com.navimusic`，本地 PC 服务、缓存目录与数据库均以 `NaviMusic` 命名。
 
@@ -6,10 +6,12 @@ NaviMusic 由两部分组成：手机端 APK 只保存访问 Token、播放状�
 
 ## 版本与提交规则
 
-当前版本 `1.15`（`versionCode 16`）。此后每次代码修改，`versionName` 递增 `0.01`（如 `1.16`、`1.17`），`versionCode` 加 1，更新 APK 文件名 `NaviMusic-<版本>.apk`，然后提交并推送 GitHub，并在 Releases 发布对应 APK 附件，提交信息写明变更点。README 的版本记录同步更新。
+当前版本 `1.17`（`versionCode 18`）。此后每次代码修改，`versionName` 递增 `0.01`（如 `1.18`、`1.19`），`versionCode` 加 1，更新 APK 文件名 `NaviMusic-<版本>.apk`，然后提交并推送 GitHub，并在 Releases 发布对应 APK 附件，提交信息写明变更点。README 的版本记录同步更新。
 
 | 版本 | 说明 |
 |---|---|
+| 1.17 | 改进「[本地]」歌曲数字 ID 反查：歌名/歌手归一化（忽略大小写、结尾句点、空格）比对，并增加「歌手 + 歌名」兜底搜索，修复 `C.H.A.Y` 与 `C.H.A.Y.` 等差异导致歌词封面无法保存 |
+| 1.16 | 修复「[本地]」穿插歌曲无歌词/封面：纯本地歌曲按歌名与歌手经 `/car/search` 反查网易云数字 ID 并缓存映射，联网时自动补存歌词与封面到本地；离线仍直接读本地缓存 |
 | 1.15 | 保存 MP3 时同步把歌词与封面落盘到手机（`files/lyrics`、`files/covers`），并为已有 MP3 自动补齐缺失的歌词/封面；后台播放也能完成保存 |
 | 1.14 | 播放改为本地优先：按「歌手-歌曲.mp3」命中已下载音频直接播放，歌词与封面先读应用内缓存（`files/lyrics`、`files/covers`），未命中才请求 PC Agent 并回写缓存；本地音频损坏时自动回退服务器 |
 | 1.13 | 修复本地穿插播放失败：新增 `READ_MEDIA_AUDIO`（API 33+）/ `READ_EXTERNAL_STORAGE`（API 29–32）运行时申请，本地音频改用 `setDataSource(Context, Uri)` 打开 MediaStore 内容，并补充本地播放诊断日志 |
@@ -37,7 +39,7 @@ NaviMusic 由两部分组成：手机端 APK 只保存访问 Token、播放状�
 
 | 文件 | 作用 |
 |---|---|
-| `NaviMusic-1.15.apk` | 手机端安装包（版本 1.15，亦发布在 GitHub Releases） |
+| `NaviMusic-1.17.apk` | 手机端安装包（版本 1.17，亦发布在 GitHub Releases） |
 | `app/` | Android 工程源码（Java、布局、矢量图标、Manifest） |
 | `NaviMusic_agent.py` | PC 端常驻 Agent，监听 `*:30488`，提供 `/car/*`、30 天流量 GUI、不可播放列表与重检 |
 | `NaviMusic_config.json` | Agent 本地配置（Token、Cookie、上游端口、音质、缓存目录；含登录态，已加入 `.gitignore`） |
@@ -77,7 +79,7 @@ GUI 包含近 30 天每日流量图（API 与音频分开统计）、近 30 天�
 
 ### 4. 手机安装与设置
 
-从 GitHub Releases 下载 `NaviMusic-1.15.apk`（或使用本仓库同名文件）安装，包名 `com.navimusic`。首次安装若提示 `INSTALL_FAILED_USER_RESTRICTED`，在小米手机「设置 → 开发者选项 → USB 安装（通过 USB 安装应用）」开启并在弹窗点允许；其他品牌需允许「安装未知应用」。
+从 GitHub Releases 下载 `NaviMusic-1.17.apk`（或使用本仓库同名文件）安装，包名 `com.navimusic`。首次安装若提示 `INSTALL_FAILED_USER_RESTRICTED`，在小米手机「设置 → 开发者选项 → USB 安装（通过 USB 安装应用）」开启并在弹窗点允许；其他品牌需允许「安装未知应用」。
 
 打开 NaviMusic → 右上角齿轮进入设置：
 

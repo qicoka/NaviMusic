@@ -73,6 +73,15 @@ public final class Prefs {
         sp(c).edit().putBoolean("local_" + safeKey(key), true).apply();
     }
 
+    public static String localSongId(Context c, String key) {
+        String v = sp(c).getString("local_song_id_" + safeKey(key), "");
+        return v == null ? "" : v.trim();
+    }
+
+    public static void localSongId(Context c, String key, String id) {
+        sp(c).edit().putString("local_song_id_" + safeKey(key), id == null ? "" : id.trim()).apply();
+    }
+
     public static void savePlayback(Context c, List<Song> queue, int index, int positionMs) {
         JSONArray arr = new JSONArray();
         if (queue != null) {

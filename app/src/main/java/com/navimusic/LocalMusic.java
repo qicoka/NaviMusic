@@ -7,6 +7,9 @@ import android.os.Build;
 import android.os.Environment;
 import android.provider.MediaStore;
 
+import org.json.JSONArray;
+import org.json.JSONObject;
+
 import java.io.File;
 import java.io.FileOutputStream;
 import java.nio.charset.StandardCharsets;
@@ -117,6 +120,62 @@ public final class LocalMusic {
         } catch (Exception e) {
             Api.log("save cover failed: " + e.getMessage());
         }
+    }
+
+    /** 纯本地歌曲通过 /car/search 反查网易云数字 ID，并缓存映射供离线复用。 */
+    public static String resolveSongId(Context c, Song s) {
+        if (s == null || s.id.isEmpty()) return "";
+        if (!s.id.startsWith("local:")) return s.id;
+        String key = key(s);
+        String cached = Prefs.localSongId(c, key);
+        if (!cached.isEmpty()) return cached;
+        String[] queries = {s.name, s.artist + " " + s.name};
+        for (String kw : queries) {
+            if (kw.trim().isEmpty()) continue;
+            try {
+                Map<String, String> p = new HashMap<>();
+                p.put("keywords", kw);
+                p.put("size", "50");
+                JSONObject o = Api.getJson(c, "car/search", p);
+                JSONArray arr = Api.array(o, "items");
+                for (int i = 0; i < arr.length(); i++) {
+                    JSONObject item = arr.optJSONObject(i);
+                    if (item == null) continue;
+                    String name = item.optString("name", "");
+                    String artist = item.optString("artist", "");
+                    if (!norm(name).equals(norm(s.name))) continue;
+                    if (artistMatch(artist, s.artist)) {
+                        String id = item.optString("id", "");
+                        if (!id.isEmpty()) {
+                            Prefs.localSongId(c, key, id);
+                            return id;
+                        }
+                    }
+                }
+            } catch (Exception e) {
+                Api.log("resolve local song id failed: " + e.getMessage());
+            }
+        }
+        Api.log("resolve local song id no match: " + s.artist + " - " + s.name);
+        return "";
+    }
+
+    private static String norm(String v) {
+        if (v == null) return "";
+        return v.trim().replaceAll("\\s+", " ").replaceAll("[.。]+$", "").toLowerCase();
+    }
+
+    private static boolean artistMatch(String a, String b) {
+        String na = norm(a);
+        String nb = norm(b);
+        if (na.isEmpty() || nb.isEmpty()) return false;
+        if (na.equals(nb)) return true;
+        if (na.startsWith(nb + " / ") || nb.startsWith(na + " / ")) return true;
+        String[] parts = na.split(" / ");
+        for (String part : parts) {
+            if (norm(part).equals(nb)) return true;
+        }
+        return false;
     }
 
     private static File cacheDir(Context c, String name) {

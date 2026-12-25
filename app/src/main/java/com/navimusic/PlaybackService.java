@@ -771,9 +771,10 @@ public class PlaybackService extends Service {
             });
             return;
         }
-        if (s.id.startsWith("local:")) return;
+        String serverId = LocalMusic.resolveSongId(this, s);
+        if (serverId.isEmpty()) return;
         try {
-            JSONObject o = Api.getJson(this, "car/lyric", params("id", s.id));
+            JSONObject o = Api.getJson(this, "car/lyric", params("id", serverId));
             text = Api.string(o, "lrc.lyric");
             if (text.isEmpty()) text = Api.string(o, "yrc.lyric");
             if (!text.isEmpty()) LocalMusic.saveLyrics(this, s, text);
@@ -833,11 +834,12 @@ public class PlaybackService extends Service {
     }
 
     private void maybeSaveLocal(Song s) {
-        if (!Prefs.autoSave(this) || s == null || s.id.isEmpty() || s.id.startsWith("local:")) return;
+        if (!Prefs.autoSave(this) || s == null || s.id.isEmpty()) return;
         if (Prefs.wifiOnly(this) && !isWifi()) return;
         final String name = s.safeFileName();
         io.execute(() -> {
-            final boolean hasMp3 = Prefs.hasLocal(this, name) || s.isLocal();
+            final boolean hasMp3 = s.id.startsWith("local:")
+                    || Prefs.hasLocal(this, name) || s.isLocal();
             final boolean hasLyrics = !LocalMusic.readLyrics(this, s).isEmpty();
             final boolean hasCover = LocalMusic.readCover(this, s) != null;
             if (hasMp3 && hasLyrics && hasCover) return;
@@ -866,9 +868,11 @@ public class PlaybackService extends Service {
 
     /** 保存 MP3 时一并落盘歌词与封面，供离线播放直接读取。 */
     private void saveLocalExtras(Song s, boolean lyrics, boolean cover) {
+        String serverId = LocalMusic.resolveSongId(this, s);
+        if (serverId.isEmpty()) return;
         if (lyrics) {
             try {
-                JSONObject o = Api.getJson(this, "car/lyric", params("id", s.id));
+                JSONObject o = Api.getJson(this, "car/lyric", params("id", serverId));
                 String text = Api.string(o, "lrc.lyric");
                 if (text.isEmpty()) text = Api.string(o, "yrc.lyric");
                 LocalMusic.saveLyrics(this, s, text);
@@ -878,7 +882,7 @@ public class PlaybackService extends Service {
         }
         if (cover) {
             try {
-                String url = Api.url(this, "car/cover?id=" + s.id);
+                String url = Api.url(this, "car/cover?id=" + serverId);
                 String token = Prefs.token(this);
                 if (!token.isEmpty()) url += "&token=" + Uri.encode(token);
                 try (Response resp = Api.clientForSave(this).newCall(

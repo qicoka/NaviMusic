@@ -326,21 +326,24 @@ public class MainActivity extends android.app.Activity {
         final int gen = ++coverGeneration;
         coverIo.execute(() -> {
             byte[] image = LocalMusic.readCover(MainActivity.this, song);
-            if (image == null && !id.startsWith("local:")) {
-                try {
-                    String url = Api.url(MainActivity.this, "car/cover?id=" + id);
-                    String token = Prefs.token(MainActivity.this);
-                    if (!token.isEmpty()) url += "&token=" + android.net.Uri.encode(token);
-                    try (Response resp = Api.clientForSave(MainActivity.this).newCall(
-                            new Request.Builder().url(url).build()).execute()) {
-                        String ct = resp.header("Content-Type", "");
-                        if (resp.isSuccessful() && ct != null && ct.startsWith("image/")
-                                && resp.body() != null) {
-                            image = resp.body().bytes();
-                            LocalMusic.saveCover(MainActivity.this, song, image);
+            if (image == null) {
+                String serverId = LocalMusic.resolveSongId(MainActivity.this, song);
+                if (!serverId.isEmpty()) {
+                    try {
+                        String url = Api.url(MainActivity.this, "car/cover?id=" + serverId);
+                        String token = Prefs.token(MainActivity.this);
+                        if (!token.isEmpty()) url += "&token=" + android.net.Uri.encode(token);
+                        try (Response resp = Api.clientForSave(MainActivity.this).newCall(
+                                new Request.Builder().url(url).build()).execute()) {
+                            String ct = resp.header("Content-Type", "");
+                            if (resp.isSuccessful() && ct != null && ct.startsWith("image/")
+                                    && resp.body() != null) {
+                                image = resp.body().bytes();
+                                LocalMusic.saveCover(MainActivity.this, song, image);
+                            }
                         }
-                    }
-                } catch (Exception ignored) {}
+                    } catch (Exception ignored) {}
+                }
             }
             final byte[] data = image;
             ticker.post(() -> {
