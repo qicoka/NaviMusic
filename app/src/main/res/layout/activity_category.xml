@@ -32,23 +32,9 @@
         android:orientation="horizontal">
 
         <Button
-            android:id="@+id/btnMyCollection"
-            android:layout_width="0dp"
-            android:layout_height="52dp"
-            android:layout_weight="1"
-            android:layout_marginRight="6dp"
-            android:backgroundTint="@color/panel"
-            android:text="我的收藏"
-            android:textColor="@color/text_main"
-            android:textSize="15sp"
-            android:textStyle="bold" />
-
-        <Button
             android:id="@+id/btnMyLiked"
-            android:layout_width="0dp"
+            android:layout_width="match_parent"
             android:layout_height="52dp"
-            android:layout_weight="1"
-            android:layout_marginLeft="6dp"
             android:backgroundTint="@color/panel"
             android:text="我的喜欢"
             android:textColor="@color/text_main"

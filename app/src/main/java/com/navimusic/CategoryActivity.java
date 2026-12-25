@@ -26,7 +26,6 @@ public class CategoryActivity extends android.app.Activity {
     private ListView list;
     private TextView pageText;
     private ArrayAdapter<String> adapter;
-    private Button btnMyCollection;
     private Button btnMyLiked;
     private Button btnSubscribed;
     private Button btnCreated;
@@ -37,7 +36,6 @@ public class CategoryActivity extends android.app.Activity {
         setContentView(R.layout.activity_category);
         list = findViewById(R.id.grid);
         pageText = findViewById(R.id.pageText);
-        btnMyCollection = findViewById(R.id.btnMyCollection);
         btnMyLiked = findViewById(R.id.btnMyLiked);
         btnSubscribed = findViewById(R.id.btnSubscribed);
         btnCreated = findViewById(R.id.btnCreated);
@@ -49,7 +47,6 @@ public class CategoryActivity extends android.app.Activity {
             openPlaylist(pl.optString("id"), pl.optString("name"));
         });
 
-        btnMyCollection.setOnClickListener(v -> openSavedEntry("我的收藏"));
         btnMyLiked.setOnClickListener(v -> openSavedEntry("我的喜欢"));
         btnSubscribed.setOnClickListener(v -> openMyGroup("subscribed", "我收藏的歌单"));
         btnCreated.setOnClickListener(v -> openMyGroup("created", "我创建的歌单"));
@@ -132,8 +129,6 @@ public class CategoryActivity extends android.app.Activity {
                     myPlaylists.addAll(items);
                     likedId = likeIdFinal;
                     likedTracks = likeCountFinal;
-                    btnMyCollection.setText("我的收藏"
-                            + (likedTracks > 0 ? "（" + likedTracks + "）" : ""));
                     btnMyLiked.setText("我的喜欢"
                             + (likedTracks > 0 ? "（" + likedTracks + "）" : ""));
                     btnSubscribed.setText("我收藏的（" + subscribedCount + "）");
