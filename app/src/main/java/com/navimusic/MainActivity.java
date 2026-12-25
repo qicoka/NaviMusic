@@ -472,6 +472,13 @@ public class MainActivity extends android.app.Activity {
                 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
             need.add(Manifest.permission.POST_NOTIFICATIONS);
         }
+        if (Build.VERSION.SDK_INT >= 33
+                && checkSelfPermission(Manifest.permission.READ_MEDIA_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            need.add(Manifest.permission.READ_MEDIA_AUDIO);
+        } else if (Build.VERSION.SDK_INT >= 29 && Build.VERSION.SDK_INT < 33
+                && checkSelfPermission(Manifest.permission.READ_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED) {
+            need.add(Manifest.permission.READ_EXTERNAL_STORAGE);
+        }
         if (!need.isEmpty()) {
             requestPermissions(need.toArray(new String[0]), REQ_PERMISSIONS);
         }

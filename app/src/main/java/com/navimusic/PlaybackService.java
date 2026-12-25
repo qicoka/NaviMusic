@@ -209,6 +209,8 @@ public class PlaybackService extends Service {
 
     private void loadLocalSongs() {
         localSongs = LocalMusic.load(this);
+        Api.log("local songs loaded: " + localSongs.size()
+                + (localSongs.isEmpty() ? "" : " first=" + localSongs.get(0).localUri));
     }
 
     private void createChannel() {
@@ -626,6 +628,7 @@ public class PlaybackService extends Service {
             return;
         }
         if (s.isLocal()) {
+            Api.log("local playback failed: " + s.localUri + " · " + reason);
             if (skipStreak >= Math.max(1, queue.size())) {
                 notifyError("本地歌曲连续播放异常，已暂停");
                 saveState();
@@ -719,10 +722,16 @@ public class PlaybackService extends Service {
         pendingSeek = Math.max(0, seekMs);
         try {
             player.reset();
-            player.setDataSource(url);
+            if (s.isLocal()) {
+                player.setDataSource(this, Uri.parse(url));
+            } else {
+                player.setDataSource(url);
+            }
             startWatchdog(gen, s);
             player.prepareAsync();
         } catch (Exception e) {
+            Api.log((s.isLocal() ? "local play failed: " : "stream play failed: ")
+                    + url + " · " + e.getMessage());
             handlePlaybackFailure(gen, s, "无法连接音频源: " + e.getMessage(), false, !s.isLocal());
         }
     }

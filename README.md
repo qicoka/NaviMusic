@@ -1,4 +1,4 @@
-# NaviMusic 1.12
+# NaviMusic 1.13
 
 车载极简音乐播放器，面向 Android 7.0（minSdk 24）及以上，配合手机支架与地图分屏使用。应用显示名与包名统一为 `NaviMusic` / `com.navimusic`，本地 PC 服务、缓存目录与数据库均以 `NaviMusic` 命名。
 
@@ -6,10 +6,11 @@ NaviMusic 由两部分组成：手机端 APK 只保存访问 Token、播放状�
 
 ## 版本与提交规则
 
-当前版本 `1.12`（`versionCode 13`）。此后每次代码修改，`versionName` 递增 `0.01`（如 `1.13`、`1.14`），`versionCode` 加 1，更新 APK 文件名 `NaviMusic-<版本>.apk`，然后提交并推送 GitHub，并在 Releases 发布对应 APK 附件，提交信息写明变更点。README 的版本记录同步更新。
+当前版本 `1.13`（`versionCode 14`）。此后每次代码修改，`versionName` 递增 `0.01`（如 `1.14`、`1.15`），`versionCode` 加 1，更新 APK 文件名 `NaviMusic-<版本>.apk`，然后提交并推送 GitHub，并在 Releases 发布对应 APK 附件，提交信息写明变更点。README 的版本记录同步更新。
 
 | 版本 | 说明 |
 |---|---|
+| 1.13 | 修复本地穿插播放失败：新增 `READ_MEDIA_AUDIO`（API 33+）/ `READ_EXTERNAL_STORAGE`（API 29–32）运行时申请，本地音频改用 `setDataSource(Context, Uri)` 打开 MediaStore 内容，并补充本地播放诊断日志 |
 | 1.12 | 服务器连续连接失败超过 3 次后，自动穿插播放手机已下载音乐：1 首本地 + 3 首服务器循环；网络故障不再误记入 PC Agent 不可播放名单，服务器连续恢复 6 首后自动切回纯服务器播放；PC 端缓存目录统一迁回本目录 `Music/NaviMusic/` |
 | 1.11 | `/car/cover` 增加专辑封面回退：优先读 MP3 内嵌 ID3 APIC，无内嵌则取上游 `al.picUrl` 由 Agent 代抓并缓存到 `Music/NaviMusic/.covers`，两者都没有才由 APK 显示渐变红黑 |
 | 1.10 | 横屏时进入沉浸式全屏，隐藏顶部系统状态栏与导航栏；竖屏保持系统栏可见 |
@@ -34,7 +35,7 @@ NaviMusic 由两部分组成：手机端 APK 只保存访问 Token、播放状�
 
 | 文件 | 作用 |
 |---|---|
-| `NaviMusic-1.12.apk` | 手机端安装包（版本 1.12，亦发布在 GitHub Releases） |
+| `NaviMusic-1.13.apk` | 手机端安装包（版本 1.13，亦发布在 GitHub Releases） |
 | `app/` | Android 工程源码（Java、布局、矢量图标、Manifest） |
 | `NaviMusic_agent.py` | PC 端常驻 Agent，监听 `*:30488`，提供 `/car/*`、30 天流量 GUI、不可播放列表与重检 |
 | `NaviMusic_config.json` | Agent 本地配置（Token、Cookie、上游端口、音质、缓存目录；含登录态，已加入 `.gitignore`） |
@@ -74,7 +75,7 @@ GUI 包含近 30 天每日流量图（API 与音频分开统计）、近 30 天�
 
 ### 4. 手机安装与设置
 
-从 GitHub Releases 下载 `NaviMusic-1.12.apk`（或使用本仓库同名文件）安装，包名 `com.navimusic`。首次安装若提示 `INSTALL_FAILED_USER_RESTRICTED`，在小米手机「设置 → 开发者选项 → USB 安装（通过 USB 安装应用）」开启并在弹窗点允许；其他品牌需允许「安装未知应用」。
+从 GitHub Releases 下载 `NaviMusic-1.13.apk`（或使用本仓库同名文件）安装，包名 `com.navimusic`。首次安装若提示 `INSTALL_FAILED_USER_RESTRICTED`，在小米手机「设置 → 开发者选项 → USB 安装（通过 USB 安装应用）」开启并在弹窗点允许；其他品牌需允许「安装未知应用」。
 
 打开 NaviMusic → 右上角齿轮进入设置：
 
@@ -103,7 +104,7 @@ GUI 包含近 30 天每日流量图（API 与音频分开统计）、近 30 天�
 
 - Android 7–8：无 `FOREGROUND_SERVICE_MEDIA_PLAYBACK` 常量，服务使用普通 `startForeground`；本地保存走 `WRITE_EXTERNAL_STORAGE` 公共目录。
 - Android 9–12：前台服务需 `FOREGROUND_SERVICE`；MIUI/HyperOS 需把 NaviMusic 加入后台电池优化白名单与自启动允许，避免锁屏后播放被杀。
-- Android 13+：需动态申请 `POST_NOTIFICATIONS`，否则通知栏控制不可用。
+- Android 13+：需动态申请 `POST_NOTIFICATIONS`（通知栏控制）与 `READ_MEDIA_AUDIO`（读取手机已下载音乐用于断连交替播放）；Android 10–12 需 `READ_EXTERNAL_STORAGE`。
 - 蓝牙车机：标准 AVRCP 1.3–1.6 只传歌名、歌手、专辑、曲目号、流派、时长、进度（1.6 加封面），没有歌词字段；NaviMusic 已把歌名与歌手写入 `MediaSessionCompat`，具体显示取决于车机 AVRCP 版本。逐行歌词建议留在手机分屏或车舱副屏，详见 `NaviMusic_bluetooth_report.md`。
 - 分屏比例：上 30% / 下 70% 时播放器进入紧凑布局；不同手机分屏最小高度不同，拖动分屏边界会实时重算布局。
 
