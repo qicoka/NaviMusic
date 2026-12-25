@@ -983,19 +983,20 @@ class AgentHandler(BaseHTTPRequestHandler):
         self._count(0, 0, sent + len(range_header))
 
     def _car_cover(self, q: dict) -> None:
-        """读取本机缓存 MP3 内嵌的 ID3 封面图片；没有则返回 404，由 APK 使用渐变红黑背景。"""
+        """封面优先级：MP3 内嵌 ID3 APIC → 上游 al.picUrl 代抓缓存 → 404（APK 用渐变红黑）。"""
         song_id = q.get("id", "")
         if not song_id:
             self._json(400, {"code": 400, "msg": "缺少 id"})
             return
         meta = get_song_meta(song_id)
         target = Path(STORE.config["cache_dir"]) / song_filename(meta)
-        if not (target.exists() and target.stat().st_size > 1024):
-            self._json(404, {"code": 404, "msg": "音频尚未缓存"})
-            return
-        found = extract_id3_cover(target)
+        found = None
+        if target.exists() and target.stat().st_size > 1024:
+            found = extract_id3_cover(target)
         if not found:
-            self._json(404, {"code": 404, "msg": "音乐文件无内嵌封面"})
+            found = fetch_remote_cover(song_id, meta)
+        if not found:
+            self._json(404, {"code": 404, "msg": "无内嵌封面且无专辑图片"})
             return
         data, mime = found
         self.send_response(200)
@@ -1148,6 +1149,56 @@ def extract_id3_cover(path: Path) -> tuple[bytes, str] | None:
     except Exception:
         return None
     return None
+
+
+def fetch_remote_cover(song_id: str, meta: dict) -> tuple[bytes, str] | None:
+    """从上游歌曲详情的 al.picUrl 代抓专辑封面，缓存到 cache_dir/.covers。"""
+    try:
+        safe_id = re.sub(r"[^A-Za-z0-9_-]", "", str(song_id))[:64]
+        if not safe_id:
+            return None
+        cover_dir = Path(STORE.config["cache_dir"]) / ".covers"
+        cover_file = cover_dir / (safe_id + ".jpg")
+        if cover_file.exists() and cover_file.stat().st_size > 100:
+            st = cover_file.stat()
+            key = f"remote|{cover_file}|{int(st.st_mtime)}|{st.st_size}"
+            with _COVER_CACHE_LOCK:
+                hit = _COVER_CACHE.get(key)
+                if hit is not None:
+                    return hit[2], hit[3]
+            data = cover_file.read_bytes()
+            mime = _detect_image_mime(data)
+            if mime:
+                with _COVER_CACHE_LOCK:
+                    _COVER_CACHE[key] = (int(st.st_mtime), st.st_size, data, mime)
+                    if len(_COVER_CACHE) > 24:
+                        _COVER_CACHE.clear()
+                return data, mime
+        album = meta.get("al") or meta.get("album") or {}
+        url = str(album.get("picUrl") or "")
+        if not url.startswith(("http://", "https://")):
+            return None
+        if "?" not in url:
+            url += "?param=800y800"
+        req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+        with urllib.request.urlopen(req, timeout=12) as resp:
+            data = resp.read(4 * 1024 * 1024)
+        mime = _detect_image_mime(data)
+        if not mime or len(data) < 100:
+            return None
+        cover_dir.mkdir(parents=True, exist_ok=True)
+        tmp = cover_dir / (safe_id + ".jpg.tmp")
+        tmp.write_bytes(data)
+        tmp.replace(cover_file)
+        st = cover_file.stat()
+        key = f"remote|{cover_file}|{int(st.st_mtime)}|{st.st_size}"
+        with _COVER_CACHE_LOCK:
+            _COVER_CACHE[key] = (int(st.st_mtime), st.st_size, data, mime)
+            if len(_COVER_CACHE) > 24:
+                _COVER_CACHE.clear()
+        return data, mime
+    except Exception:
+        return None
 
 
 def _int(value, default: int = 0) -> int:
