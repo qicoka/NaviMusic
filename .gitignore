@@ -1,0 +1,22 @@
+# 本地登录态、缓存与个人数据（绝不提交）
+NaviMusic_config.json
+NaviMusic_cache.json
+NaviMusic_traffic.db
+NaviMusic_traffic.db-journal
+NaviMusic_unplayable.json
+Music/
+
+# Gradle / Android 构建产物
+.gradle/
+build/
+app/build/
+local.properties
+*.iml
+.idea/
+.vscode/
+
+# 临时文件
+__pycache__/
+*.pyc
+_ui.xml
+device_preview.png

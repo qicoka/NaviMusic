@@ -1,0 +1,118 @@
+# NaviMusic 1.05
+
+车载极简音乐播放器，面向 Android 7.0（minSdk 24）及以上，配合手机支架与地图分屏使用。应用显示名与包名统一为 `NaviMusic` / `com.navimusic`，本地 PC 服务、缓存目录与数据库均以 `NaviMusic` 命名。
+
+NaviMusic 由两部分组成：手机端 APK 只保存访问 Token、播放状态、EQ 与播放模式，不接触网易云 `MUSIC_U` Cookie；常开电脑上运行 `NaviMusic_agent.py`，监听 `0.0.0.0:30488`，自动读取已登录的 AlgerMusicPlayer 桌面端登录态，向 APK 提供 `/car/*` 接口，并把完整 MP3 缓存到本地 `Music/NaviMusic/`。手机固定访问 `http://你的域名:30488/`，经路由器端口转发落到电脑 Agent。
+
+## 版本与提交规则
+
+当前版本 `1.05`（`versionCode 6`）。此后每次代码修改，`versionName` 递增 `0.01`（如 `1.06`、`1.07`），`versionCode` 加 1，更新 APK 文件名 `NaviMusic-<版本>.apk`，然后提交并推送 GitHub，并在 Releases 发布对应 APK 附件，提交信息写明变更点。README 的版本记录同步更新。
+
+| 版本 | 说明 |
+|---|---|
+| 1.05 | 底部「当前播放列表」与「播放模式」按钮分别锚定到屏幕左右边缘，中间三键保持居中 |
+| 1.04 | 首页顶部新增漂浮搜索浮层（`/car/search`，搜出歌曲点击即播、顶部「播放全部」）；上一曲左侧新增当前播放列表入口，下一曲右侧为顺序/单曲/乱序模式图标；修复通知栏点击打开 App |
+| 1.03 | 移除公开仓库中的真实域名与 Token，改为占位符；Release 发布安装包 |
+| 1.02 | 设置页新增「定时停止播放」，开关 + 1–180 分钟滑动条，到时自动暂停并即时保存 |
+| 1.01 | 启动图标字母由 N 改为 M（保持 NaviHa 绿色圆角底 + 橙色圆点风格） |
+| 1.0 | NaviMusic 正式命名与 `com.navimusic` 包名、NaviHa 风格图标、歌单点播前 100、播放全部、顺序/单曲/乱序、EQ、环形进度、启动恢复、5 秒超时与黑名单重检、设置自动保存 |
+
+## 安全说明
+
+公开仓库和 Release 安装包均不包含真实域名、Token 或 Cookie：`Prefs.DEFAULT_URL` 使用 `example.com` 占位，`network_security_config.xml` 通用放行明文 HTTP（不包含任何域名），首次安装后请在设置页填写自己的 API 地址与 Token；本机 `NaviMusic_config.json`、`NaviMusic_cache.json`、`NaviMusic_traffic.db`、`NaviMusic_unplayable.json`、`Music/` 含登录态与缓存，已加入 `.gitignore`，请勿提交或分享。
+
+`X-Player-Token` 在 PC Agent 首次启动时由 `secrets.token_hex(12)` 生成（12 字节加密安全随机数，24 位小写十六进制字符，96 bit 熵），写入本机 `NaviMusic_config.json` 的 `token` 字段后长期复用，没有有效期和自动过期机制；Agent 用 `hmac.compare_digest` 做恒定时间比对，接受 `X-Player-Token` 请求头或 URL 中的 `token=` 参数（供 Android `MediaPlayer` 带鉴权播放）。因此 Token 一旦泄露长期有效，需要手动修改 `NaviMusic_config.json` 的 `token`、重启 Agent，并同步更新 APK 设置页里的 Token；同时建议更换公网入口或限制来源 IP。
+
+## 目录结构
+
+| 文件 | 作用 |
+|---|---|
+| `NaviMusic-1.05.apk` | 手机端安装包（版本 1.05，亦发布在 GitHub Releases） |
+| `app/` | Android 工程源码（Java、布局、矢量图标、Manifest） |
+| `NaviMusic_agent.py` | PC 端常驻 Agent，监听 `*:30488`，提供 `/car/*`、30 天流量 GUI、不可播放列表与重检 |
+| `NaviMusic_config.json` | Agent 本地配置（Token、Cookie、上游端口、音质、缓存目录；含登录态，已加入 `.gitignore`） |
+| `NaviMusic_traffic.db` | SQLite 近 30 天每日流量统计 |
+| `NaviMusic_cache.json` | 歌单/歌曲元数据与 MP3 缓存索引 |
+| `NaviMusic_unplayable.json` | 不可播放歌曲黑名单（原因、时间、失败次数） |
+| `Music/NaviMusic/` | 缓存的 `歌手-歌曲.mp3` 文件 |
+| `README.md` | 本部署与维护文档 |
+| `apk_mockup.svg` / `apk_mockup.png` | 界面示意图 |
+| `architecture_flow.svg` / `architecture_flow.png` | 部署结构流程图 |
+| `NaviMusic_research_plan.md` / `NaviMusic_research_report.md` | 可行性与落地实现研究报告 |
+| `NaviMusic_bluetooth_plan.md` / `NaviMusic_bluetooth_report.md` | 蓝牙推送歌名/歌词到丰田 Linux 车机的研究报告 |
+
+## 部署步骤（可以直接让 AI 按本节执行）
+
+已在 Android 7.0 及以上真机完成端到端验证。不同品牌手机的 USB 安装授权、分屏手势、后台保活、通知权限、蓝牙 AVRCP 版本均有差异，因此部署时请告知 AI 你的手机型号、Android 版本、是否使用域名以及电脑局域网 IP，由 AI 按下列步骤逐项检查和执行。
+
+### 1. 电脑端准备
+
+安装并登录 AlgerMusicPlayer（网易云音乐），保持常年运行。其内嵌 API 默认绑定 `127.0.0.1:30488`，因此由 NaviMusic Agent 接手公网/局域网的 `30488`，自动探测上游顺延端口 `30489–30498`（当前配置 `30489`）。确认电脑与手机在同一局域网，并记录电脑局域网 IP（下文用 `<电脑局域网IP>` 代替）。
+
+### 2. 启动 NaviMusic Agent
+
+在电脑上运行：
+
+```bash
+pythonw NaviMusic_agent.py
+```
+
+默认不弹出命令行窗口，只显示「NaviMusic PC Agent · 监听 *:30488」GUI；如需查看实时请求日志，改用 `python NaviMusic_agent.py --console`。首次启动会自动从 `%APPDATA%\AlgerMusicPlayer\Local Storage\leveldb` 读取 `MUSIC_U` 与 `__csrf`；若未登录，可在 GUI 点「读取桌面登录」或「二维码登录」。Token 位于本机 `NaviMusic_config.json` 的 `token` 字段，只填到 APK，不要把 Cookie 填进 APK，也不要把真实 Token 写进公开文档或提交到仓库。
+
+GUI 包含近 30 天每日流量图（API 与音频分开统计）、近 30 天合计、音频累计、上游端口/音质设置，以及「不可播放列表」Treeview、重检不可播放列表、清空列表按钮。点击「重检不可播放列表」会逐首重新探测并缓存，恢复后自动从黑名单移出。
+
+### 3. 网络与端口转发
+
+在路由器把外网 `30488` 转发到电脑局域网 IP 的 `30488`，域名示例 `你的域名:30488`。APK 的 `network_security_config.xml` 通用放行明文 HTTP，设置页填好自己的域名（含 `http://` 与端口）即可，无需改代码重打包。若路由器端口转发不生效，检查运营商是否封锁入站端口或存在 CGNAT，可改用内网穿透/反向代理把域名 30488 指到电脑 `0.0.0.0:30488`。
+
+### 4. 手机安装与设置
+
+从 GitHub Releases 下载 `NaviMusic-1.05.apk`（或使用本仓库同名文件）安装，包名 `com.navimusic`。首次安装若提示 `INSTALL_FAILED_USER_RESTRICTED`，在小米手机「设置 → 开发者选项 → USB 安装（通过 USB 安装应用）」开启并在弹窗点允许；其他品牌需允许「安装未知应用」。
+
+打开 NaviMusic → 右上角齿轮进入设置：
+
+- 远端 API 地址：`http://你的域名:30488/`（局域网调试可用 `http://<电脑IP>:30488/`）
+- 访问密钥 X-Player-Token：`<你的 X-Player-Token>`（与 `NaviMusic_config.json` 一致）
+- 点「测试连接」，显示「已连通 · 上游端口 30489 · 桌面端已登录」即为成功
+- EQ：9 组预设（默认「手机外放 · 清晰（推荐）」，另有车载路噪补偿、人声清晰、流行、摇滚、电子、柔和夜间、关闭），按设备实际 Equalizer 频段自动映射
+- 「定时停止播放」：开关 + 1–180 分钟滑动条，开启后按绝对时间倒计时，到时自动暂停并提示「定时停止：已暂停播放」；重启 App 后定时仍有效
+- 「播放后保存到本地」「仅 Wi-Fi 下载」等修改后即自动保存，无需再点保存按钮
+
+要让 AI 协助部署时，可直接说：「按仓库 README 帮我部署 NaviMusic，我手机是 <型号/Android 版本>，电脑 IP 是 <IP>，域名是 <域名>，帮我检查 Agent、端口转发、APK 设置与连接测试。」
+
+## 功能说明
+
+主页面为四行结构：第一行歌名与右上角模式/喜欢/设置图标，第二三行歌词，第四行上一曲、播放/暂停、下一曲半透明大按钮与环形播放进度条。与地图分屏时按窗口高度动态切换紧凑/标准布局（高度低于 320dp 隐藏前后歌词行并缩放按钮）；`android:resizeableActivity="true"` 支持 Android 7 原生分屏。
+
+播放模式图标点击依次切换顺序播放、单曲循环、乱序播放，模式即时保存并在 `PlaybackService.next()` / `onCompletionListener` 生效。设置 →「歌单（点播率前 100）」直接列出按 `playCount` 排序的前 100 个歌单（每页 20 条），点任一歌单显示该歌单全部歌曲与顶部「播放全部（N 首）」按钮。
+
+播放时按歌词时间轴显示 LRC/YRC 逐行歌词；点击心形图标通过 `/car/like` 标记或取消喜欢；`car/isliked` 从 `/likelist` 精确判断喜欢状态。播放队列、曲目索引与进度持久化到 SharedPreferences，打开 App 自动恢复上次播放状态。
+
+播放容错：每首歌 HEAD 预检（检查 `Content-Type` 含 audio），检测到 422 无完整 MP3/VIP/试听或 502 缓存失败时自动记入 PC Agent 不可播放列表并提示「该曲异常，即将播放下一曲」；每首歌启动 5 秒 watchdog，5 秒内未 prepared 同样提示并自动下一曲；忽略切歌产生的 `-38 MEDIA_ERR_ABORTED` 良性中断；启动与切歌时按黑名单直接跳过不可播放歌曲。成功播放后按「歌手-歌曲.mp3」保存到本地（API 29+ 用 MediaStore + RELATIVE_PATH，API 24–28 用公共目录 + MediaScannerConnection），仅 `type=mp3` 且无 `freeTrialInfo` 才保存。
+
+## 不同手机与车机的注意事项
+
+- Android 7–8：无 `FOREGROUND_SERVICE_MEDIA_PLAYBACK` 常量，服务使用普通 `startForeground`；本地保存走 `WRITE_EXTERNAL_STORAGE` 公共目录。
+- Android 9–12：前台服务需 `FOREGROUND_SERVICE`；MIUI/HyperOS 需把 NaviMusic 加入后台电池优化白名单与自启动允许，避免锁屏后播放被杀。
+- Android 13+：需动态申请 `POST_NOTIFICATIONS`，否则通知栏控制不可用。
+- 蓝牙车机：标准 AVRCP 1.3–1.6 只传歌名、歌手、专辑、曲目号、流派、时长、进度（1.6 加封面），没有歌词字段；NaviMusic 已把歌名与歌手写入 `MediaSessionCompat`，具体显示取决于车机 AVRCP 版本。逐行歌词建议留在手机分屏或车舱副屏，详见 `NaviMusic_bluetooth_report.md`。
+- 分屏比例：上 30% / 下 70% 时播放器进入紧凑布局；不同手机分屏最小高度不同，拖动分屏边界会实时重算布局。
+
+## 常见问题
+
+| 现象 | 原因与处理 |
+|---|---|
+| `{"code": 401, "msg": "需要有效的 X-Player-Token"}` | 设置页 Token 与 `NaviMusic_config.json` 不一致；Token 也用于音频 URL 的 `&token=` 兜底（MediaPlayer 不能带自定义 Header） |
+| 播放失败或 422 无完整 MP3 | 歌曲为 VIP/试听/非 MP3；已自动写入 Agent 黑名单并切下一曲，可在 PC Agent GUI 点「重检不可播放列表」恢复 |
+| 打开软件立刻报错 | 上次播放歌曲不可播；启动时按黑名单与 HEAD 预检自动跳过，如仍失败检查 Agent 是否运行与桌面端登录态 |
+| 正常切歌误报「请检查网络」 | 已忽略 `-38 MEDIA_ERR_ABORTED` 并用 `ready` 标志避免未就绪调用 `getDuration` |
+| `INSTALL_FAILED_USER_RESTRICTED` | 手机 USB 安装权限未允许，见「手机安装与设置」 |
+| 看不到 PC Agent 日志窗口 | 默认隐藏控制台；用 `python NaviMusic_agent.py --console` 启动可显示 |
+
+## 开发提交规范
+
+每次修改执行：更新 `app/build.gradle` 的 `versionName`（+0.01）与 `versionCode`（+1）、重新生成 `NaviMusic-<版本>.apk`、更新本 README 版本表、在 GitHub 提交并推送。仓库地址：https://github.com/qicoka/NaviMusic 。
+
+## 免责声明
+
+本项目依赖 AlgerMusicPlayer 及其非官方网易云 API 封装，无 SLA，上游风控与绑定策略可能变化；仅适合个人自用与研究评估，请勿用于商业用途或分发受版权保护的音频内容。`NaviMusic_config.json`、`NaviMusic_cache.json`、`NaviMusic_traffic.db`、`Music/` 含登录态与个人数据，已加入 `.gitignore`，不会提交到仓库。

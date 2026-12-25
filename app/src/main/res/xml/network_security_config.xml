@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<network-security-config>
+    <!-- API 地址由用户在设置页自行填写，放行明文 HTTP 以兼容自建/局域网服务；不含任何真实域名 -->
+    <base-config cleartextTrafficPermitted="true" />
+</network-security-config>

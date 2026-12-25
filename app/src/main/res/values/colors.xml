@@ -1,0 +1,11 @@
+<resources>
+    <color name="bg">#0B0F14</color>
+    <color name="panel">#16212E</color>
+    <color name="panel_border">#3A526D</color>
+    <color name="text_main">#FFFFFF</color>
+    <color name="text_dim">#9BAAC0</color>
+    <color name="amber">#FFC24A</color>
+    <color name="amber_dark">#3A2E14</color>
+    <color name="green">#5DE0A3</color>
+    <color name="red">#FF6B7A</color>
+</resources>

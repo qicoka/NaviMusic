@@ -1,0 +1,417 @@
+package com.navimusic;
+
+import android.Manifest;
+import android.content.ComponentName;
+import android.content.Context;
+import android.content.Intent;
+import android.content.ServiceConnection;
+import android.content.pm.PackageManager;
+import android.os.Build;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.IBinder;
+import android.util.TypedValue;
+import android.view.Gravity;
+import android.view.View;
+import android.view.ViewTreeObserver;
+import android.view.inputmethod.EditorInfo;
+import android.view.inputmethod.InputMethodManager;
+import android.widget.ArrayAdapter;
+import android.widget.Button;
+import android.widget.EditText;
+import android.widget.ImageButton;
+import android.widget.LinearLayout;
+import android.widget.ListView;
+import android.widget.TextView;
+import android.widget.Toast;
+import android.widget.FrameLayout;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.Executors;
+
+public class MainActivity extends android.app.Activity {
+    private static final int REQ_PERMISSIONS = 1001;
+
+    private PlaybackService service;
+    private boolean bound = false;
+    private final Handler ticker = new Handler();
+
+    private TextView songTitle;
+    private TextView songArtist;
+    private TextView lyricPrev;
+    private TextView lyricCurrent;
+    private TextView lyricNext;
+    private ImageButton searchBtn;
+    private ImageButton likeBtn;
+    private ImageButton settingsBtn;
+    private ImageButton queueBtn;
+    private ImageButton modeBtn;
+    private ImageButton prevBtn;
+    private FrameLayout playWrap;
+    private RoundProgressView playProgress;
+    private ImageButton playBtn;
+    private ImageButton nextBtn;
+    private View root;
+    private int lastHeight = 0;
+
+    private FrameLayout searchOverlay;
+    private EditText searchInput;
+    private ImageButton searchGoBtn;
+    private ImageButton searchCloseBtn;
+    private Button searchPlayAllBtn;
+    private TextView searchHint;
+    private ListView searchList;
+    private ArrayAdapter<String> searchAdapter;
+    private final List<String> searchLabels = new ArrayList<>();
+    private final List<Song> searchSongs = new ArrayList<>();
+    private volatile int searchGeneration = 0;
+
+    private final PlaybackService.Callback callback = new PlaybackService.Callback() {
+        @Override public void onSongChanged(Song song) {
+            songTitle.setText(song == null ? getString(R.string.unknown_song) : song.name);
+            songArtist.setText(song == null ? getString(R.string.unknown_artist) : song.artist);
+        }
+        @Override public void onPlayStateChanged(boolean playing) {
+            playBtn.setImageResource(playing ? R.drawable.ic_pause : R.drawable.ic_play);
+        }
+        @Override public void onLyricsChanged(Lyrics l) {
+            renderLyrics(l);
+        }
+        @Override public void onLikeChanged(boolean liked) {
+            likeBtn.setImageResource(liked ? R.drawable.ic_heart_filled : R.drawable.ic_heart);
+        }
+        @Override public void onError(String message) {
+            if (message != null && !message.isEmpty()) Toast.makeText(MainActivity.this, message, Toast.LENGTH_SHORT).show();
+        }
+    };
+
+    private final ServiceConnection conn = new ServiceConnection() {
+        @Override public void onServiceConnected(ComponentName name, IBinder b) {
+            service = ((PlaybackService.LocalBinder) b).service();
+            bound = true;
+            service.register(callback);
+            service.refreshBadIds();
+            renderLyrics(service.lyrics());
+            if (service.current() == null) {
+                List<Song> q = Prefs.loadQueue(MainActivity.this);
+                if (!q.isEmpty()) {
+                    service.restore(q, Prefs.playbackIndex(MainActivity.this),
+                            Prefs.playbackPosition(MainActivity.this));
+                }
+            }
+        }
+        @Override public void onServiceDisconnected(ComponentName name) {
+            bound = false;
+            service = null;
+        }
+    };
+
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        setContentView(R.layout.activity_main);
+
+        root = findViewById(R.id.root);
+        songTitle = findViewById(R.id.songTitle);
+        songArtist = findViewById(R.id.songArtist);
+        lyricPrev = findViewById(R.id.lyricPrev);
+        lyricCurrent = findViewById(R.id.lyricCurrent);
+        lyricNext = findViewById(R.id.lyricNext);
+        searchBtn = findViewById(R.id.searchBtn);
+        likeBtn = findViewById(R.id.likeBtn);
+        settingsBtn = findViewById(R.id.settingsBtn);
+        queueBtn = findViewById(R.id.queueBtn);
+        modeBtn = findViewById(R.id.modeBtn);
+        prevBtn = findViewById(R.id.prevBtn);
+        playWrap = findViewById(R.id.playWrap);
+        playProgress = findViewById(R.id.playProgress);
+        playBtn = findViewById(R.id.playBtn);
+        nextBtn = findViewById(R.id.nextBtn);
+
+        searchOverlay = findViewById(R.id.searchOverlay);
+        searchInput = findViewById(R.id.searchInput);
+        searchGoBtn = findViewById(R.id.searchGoBtn);
+        searchCloseBtn = findViewById(R.id.searchCloseBtn);
+        searchPlayAllBtn = findViewById(R.id.searchPlayAllBtn);
+        searchHint = findViewById(R.id.searchHint);
+        searchList = findViewById(R.id.searchList);
+        searchAdapter = new ArrayAdapter<>(this, R.layout.item_text, R.id.itemText, searchLabels);
+        searchList.setAdapter(searchAdapter);
+
+        applyModeIcon();
+        modeBtn.setOnClickListener(v -> {
+            int nextMode = (Prefs.playMode(this) + 1) % 3;
+            Prefs.playMode(this, nextMode);
+            applyModeIcon();
+            if (service != null) service.setPlayMode(nextMode);
+            String[] names = {"顺序播放", "单曲循环", "乱序播放"};
+            Toast.makeText(this, names[nextMode], Toast.LENGTH_SHORT).show();
+        });
+        likeBtn.setOnClickListener(v -> { if (service != null) service.toggleLike(); });
+        settingsBtn.setOnClickListener(v -> startActivity(new Intent(this, SettingsActivity.class)));
+        queueBtn.setOnClickListener(v -> startActivity(new Intent(this, QueueActivity.class)));
+        prevBtn.setOnClickListener(v -> { if (service != null) service.prev(); });
+        playBtn.setOnClickListener(v -> { if (service != null) service.playPause(); });
+        nextBtn.setOnClickListener(v -> { if (service != null) service.next(); });
+
+        searchBtn.setOnClickListener(v -> openSearch());
+        searchCloseBtn.setOnClickListener(v -> closeSearch());
+        searchGoBtn.setOnClickListener(v -> doSearch());
+        searchInput.setOnEditorActionListener((v, actionId, event) -> {
+            if (actionId == EditorInfo.IME_ACTION_SEARCH) {
+                doSearch();
+                return true;
+            }
+            return false;
+        });
+        searchPlayAllBtn.setOnClickListener(v -> playSearchQueue(0));
+        searchList.setOnItemClickListener((parent, view, pos, id) -> playSearchQueue(pos));
+
+        root.getViewTreeObserver().addOnGlobalLayoutListener(new ViewTreeObserver.OnGlobalLayoutListener() {
+            @Override public void onGlobalLayout() {
+                int h = root.getHeight();
+                if (h > 0 && h != lastHeight) {
+                    lastHeight = h;
+                    applyDynamicLayout(h);
+                }
+            }
+        });
+
+        requestPermissions();
+        PlaybackService.start(this);
+        bindService(new Intent(this, PlaybackService.class), conn, Context.BIND_AUTO_CREATE);
+        ticker.postDelayed(lyricLoop, 200);
+    }
+
+    private void openSearch() {
+        searchOverlay.setVisibility(View.VISIBLE);
+        searchOverlay.animate().cancel();
+        searchOverlay.setAlpha(0f);
+        searchOverlay.setTranslationY(-dp(28));
+        searchOverlay.animate().alpha(1f).translationY(0f).setDuration(220).start();
+        searchInput.postDelayed(() -> {
+            searchInput.requestFocus();
+            InputMethodManager imm = (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
+            if (imm != null) imm.showSoftInput(searchInput, InputMethodManager.SHOW_IMPLICIT);
+        }, 120);
+    }
+
+    private void closeSearch() {
+        hideKeyboard();
+        searchOverlay.animate().cancel();
+        searchOverlay.animate().alpha(0f).translationY(-dp(20)).setDuration(160)
+                .withEndAction(() -> searchOverlay.setVisibility(View.GONE)).start();
+    }
+
+    private void hideKeyboard() {
+        InputMethodManager imm = (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
+        if (imm != null) imm.hideSoftInputFromWindow(searchInput.getWindowToken(), 0);
+    }
+
+    private void doSearch() {
+        final String kw = searchInput.getText().toString().trim();
+        if (kw.isEmpty()) {
+            Toast.makeText(this, "请输入歌名或歌手", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        hideKeyboard();
+        searchHint.setText("搜索中…");
+        searchHint.setVisibility(View.VISIBLE);
+        searchList.setVisibility(View.GONE);
+        searchPlayAllBtn.setVisibility(View.GONE);
+        final int gen = ++searchGeneration;
+        Executors.newSingleThreadExecutor().execute(() -> {
+            try {
+                Map<String, String> p = new HashMap<>();
+                p.put("keywords", kw);
+                p.put("size", "50");
+                JSONObject o = Api.getJson(this, "car/search", p);
+                JSONArray arr = Api.array(o, "items");
+                List<Song> found = new ArrayList<>();
+                List<String> texts = new ArrayList<>();
+                for (int i = 0; i < arr.length(); i++) {
+                    JSONObject item = arr.optJSONObject(i);
+                    if (item == null) continue;
+                    Song s = Song.fromJson(item);
+                    if (s.id.isEmpty()) continue;
+                    found.add(s);
+                    texts.add(String.format("%02d  %s", i + 1, s.display()));
+                }
+                runOnUiThread(() -> {
+                    if (gen != searchGeneration) return;
+                    searchSongs.clear();
+                    searchSongs.addAll(found);
+                    searchLabels.clear();
+                    searchLabels.addAll(texts);
+                    searchAdapter.notifyDataSetChanged();
+                    if (found.isEmpty()) {
+                        searchHint.setText("没有找到相关歌曲");
+                        searchHint.setVisibility(View.VISIBLE);
+                        searchList.setVisibility(View.GONE);
+                        searchPlayAllBtn.setVisibility(View.GONE);
+                    } else {
+                        searchHint.setVisibility(View.GONE);
+                        searchPlayAllBtn.setText("播放全部（" + found.size() + " 首）");
+                        searchPlayAllBtn.setVisibility(View.VISIBLE);
+                        searchList.setVisibility(View.VISIBLE);
+                    }
+                });
+            } catch (Exception e) {
+                runOnUiThread(() -> {
+                    if (gen != searchGeneration) return;
+                    searchHint.setText("搜索失败：" + e.getMessage());
+                    searchHint.setVisibility(View.VISIBLE);
+                    searchList.setVisibility(View.GONE);
+                    searchPlayAllBtn.setVisibility(View.GONE);
+                });
+            }
+        });
+    }
+
+    private void playSearchQueue(int pos) {
+        if (searchSongs.isEmpty()) return;
+        if (service != null) {
+            service.setQueue(new ArrayList<>(searchSongs), pos);
+            closeSearch();
+        } else {
+            PlaybackService.start(this);
+            bindService(new Intent(this, PlaybackService.class), new ServiceConnection() {
+                @Override public void onServiceConnected(ComponentName name, IBinder b) {
+                    ((PlaybackService.LocalBinder) b).service()
+                            .setQueue(new ArrayList<>(searchSongs), pos);
+                    unbindService(this);
+                    closeSearch();
+                }
+                @Override public void onServiceDisconnected(ComponentName name) {}
+            }, Context.BIND_AUTO_CREATE);
+        }
+    }
+
+    private void applyModeIcon() {
+        int[] icons = {R.drawable.ic_mode_order, R.drawable.ic_mode_single, R.drawable.ic_mode_shuffle};
+        modeBtn.setImageResource(icons[Prefs.playMode(this)]);
+    }
+
+    private void applyDynamicLayout(int heightPx) {
+        float hDp = heightPx / getResources().getDisplayMetrics().density;
+        boolean compact = hDp < 320;
+        songTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, compact ? 20 : 26);
+        songArtist.setTextSize(TypedValue.COMPLEX_UNIT_SP, compact ? 12 : 14);
+        lyricCurrent.setTextSize(TypedValue.COMPLEX_UNIT_SP, compact ? 21 : 24);
+        lyricPrev.setVisibility(compact ? View.GONE : View.VISIBLE);
+        lyricNext.setVisibility(compact ? View.GONE : View.VISIBLE);
+
+        float wDp = root.getWidth() / getResources().getDisplayMetrics().density;
+        boolean narrow = wDp < 420;
+        boolean smallScreen = compact || narrow;
+        int side = dp(smallScreen ? 52 : 68);
+        int play = dp(compact ? 72 : (narrow ? 76 : 88));
+        int margin = dp(smallScreen ? 8 : 14);
+        int small = dp(smallScreen ? 40 : 52);
+        int edgeMargin = dp(smallScreen ? 10 : 16);
+        setSquare(prevBtn, side);
+        setSquare(playWrap, play + dp(10));
+        setSquare(playBtn, play);
+        setSquare(nextBtn, side);
+        setSquare(queueBtn, small);
+        setSquare(modeBtn, small);
+        LinearLayout.LayoutParams pm = new LinearLayout.LayoutParams(side, side);
+        pm.rightMargin = margin;
+        prevBtn.setLayoutParams(pm);
+        LinearLayout.LayoutParams nm = new LinearLayout.LayoutParams(side, side);
+        nm.leftMargin = margin;
+        nextBtn.setLayoutParams(nm);
+        FrameLayout.LayoutParams qm = new FrameLayout.LayoutParams(small, small, Gravity.BOTTOM | Gravity.START);
+        qm.leftMargin = edgeMargin;
+        qm.bottomMargin = dp(12);
+        queueBtn.setLayoutParams(qm);
+        FrameLayout.LayoutParams mm = new FrameLayout.LayoutParams(small, small, Gravity.BOTTOM | Gravity.END);
+        mm.rightMargin = edgeMargin;
+        mm.bottomMargin = dp(12);
+        modeBtn.setLayoutParams(mm);
+        setSquare(searchBtn, dp(compact ? 38 : 44));
+        setSquare(likeBtn, dp(compact ? 42 : 48));
+        setSquare(settingsBtn, dp(compact ? 46 : 56));
+    }
+
+    private void setSquare(View v, int size) {
+        v.getLayoutParams().width = size;
+        v.getLayoutParams().height = size;
+        v.requestLayout();
+    }
+
+    private int dp(int v) {
+        return (int) (v * getResources().getDisplayMetrics().density);
+    }
+
+    private final Runnable lyricLoop = new Runnable() {
+        @Override public void run() {
+            if (service != null) {
+                renderLyrics(service.lyrics());
+                int duration = service.durationMs();
+                playProgress.setProgress(duration > 0 ? (float) service.positionMs() / duration : 0f);
+            }
+            ticker.postDelayed(this, 200);
+        }
+    };
+
+    private void renderLyrics(Lyrics l) {
+        if (l == null || l.size() == 0) {
+            lyricPrev.setText("");
+            lyricCurrent.setText("");
+            lyricNext.setText("");
+            return;
+        }
+        int pos = service == null ? 0 : service.positionMs();
+        int idx = Math.max(0, l.indexAt(pos));
+        lyricPrev.setText(idx > 0 ? l.at(idx - 1) : "");
+        lyricCurrent.setText(l.at(idx));
+        lyricNext.setText(idx + 1 < l.size() ? l.at(idx + 1) : "");
+    }
+
+    private void requestPermissions() {
+        java.util.List<String> need = new java.util.ArrayList<>();
+        if (Build.VERSION.SDK_INT <= 28
+                && checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED) {
+            need.add(Manifest.permission.WRITE_EXTERNAL_STORAGE);
+        }
+        if (Build.VERSION.SDK_INT >= 33
+                && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            need.add(Manifest.permission.POST_NOTIFICATIONS);
+        }
+        if (!need.isEmpty()) {
+            requestPermissions(need.toArray(new String[0]), REQ_PERMISSIONS);
+        }
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (service != null) service.refreshBadIds();
+    }
+
+    @Override
+    public void onBackPressed() {
+        if (searchOverlay.getVisibility() == View.VISIBLE) {
+            closeSearch();
+        } else {
+            super.onBackPressed();
+        }
+    }
+
+    @Override
+    protected void onDestroy() {
+        super.onDestroy();
+        ticker.removeCallbacksAndMessages(null);
+        if (bound && service != null) {
+            service.unregister(callback);
+            unbindService(conn);
+        }
+    }
+}

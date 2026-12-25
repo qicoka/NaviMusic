@@ -1,0 +1,862 @@
+package com.navimusic;
+
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
+import android.app.Service;
+import android.content.ContentValues;
+import android.content.Context;
+import android.content.Intent;
+import android.content.pm.ServiceInfo;
+import android.graphics.BitmapFactory;
+import android.media.AudioAttributes;
+import android.media.AudioFocusRequest;
+import android.media.AudioManager;
+import android.media.audiofx.Equalizer;
+import android.media.MediaPlayer;
+import android.media.MediaScannerConnection;
+import android.net.ConnectivityManager;
+import android.net.NetworkCapabilities;
+import android.net.Uri;
+import android.os.Binder;
+import android.os.Build;
+import android.os.Handler;
+import android.os.IBinder;
+import android.os.Looper;
+import android.provider.MediaStore;
+import android.widget.Toast;
+
+import android.support.v4.media.session.MediaSessionCompat;
+import android.support.v4.media.session.PlaybackStateCompat;
+
+import androidx.core.app.NotificationCompat;
+import androidx.core.app.ServiceCompat;
+import androidx.media.app.NotificationCompat.MediaStyle;
+import androidx.media.session.MediaButtonReceiver;
+
+import org.json.JSONObject;
+
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+
+import okhttp3.Request;
+import okhttp3.Response;
+import okhttp3.ResponseBody;
+
+public class PlaybackService extends Service {
+    private static final String CHANNEL = "alger_car_playback";
+    private static final int NOTIFY_ID = 1;
+    private static final int MEDIA_ERR_ABORTED = -38;
+
+    public interface Callback {
+        void onSongChanged(Song song);
+        void onPlayStateChanged(boolean playing);
+        void onLyricsChanged(Lyrics lyrics);
+        void onLikeChanged(boolean liked);
+        void onError(String message);
+    }
+
+    private final IBinder binder = new LocalBinder();
+    private final List<Callback> callbacks = new ArrayList<>();
+    private final ExecutorService io = Executors.newSingleThreadExecutor();
+    private final Handler main = new Handler(Looper.getMainLooper());
+
+    private MediaPlayer player;
+    private Equalizer equalizer;
+    private MediaSessionCompat session;
+    private AudioManager audioManager;
+    private AudioFocusRequest focusRequest;
+    private final AudioManager.OnAudioFocusChangeListener focusListener = focus -> {
+        if (focus == AudioManager.AUDIOFOCUS_LOSS || focus == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT) {
+            pause();
+        }
+    };
+
+    private List<Song> queue = new ArrayList<>();
+    private int index = -1;
+    private boolean playing = false;
+    private boolean ready = false;
+    private boolean liked = false;
+    private Lyrics lyrics = Lyrics.empty();
+    private int pendingSeek = 0;
+    private int playGeneration = 0;
+    private int skipStreak = 0;
+    private Runnable watchdog = null;
+    private final Set<String> badIds = new HashSet<>();
+    private volatile boolean badLoaded = false;
+    private Future<?> badFetch = null;
+    private long sleepDeadline = 0L;
+    private final Runnable sleepChecker = new Runnable() {
+        @Override public void run() {
+            checkSleepTimer();
+            main.postDelayed(this, 1000);
+        }
+    };
+    private final Runnable stateSaver = new Runnable() {
+        @Override public void run() {
+            saveState();
+            main.postDelayed(this, 5000);
+        }
+    };
+
+    public class LocalBinder extends Binder {
+        public PlaybackService service() {
+            return PlaybackService.this;
+        }
+    }
+
+    public static void start(Context c) {
+        Intent i = new Intent(c, PlaybackService.class);
+        if (Build.VERSION.SDK_INT >= 26) c.startForegroundService(i);
+        else c.startService(i);
+    }
+
+    @Override
+    public void onCreate() {
+        super.onCreate();
+        audioManager = (AudioManager) getSystemService(AUDIO_SERVICE);
+        player = new MediaPlayer();
+        player.setAudioStreamType(AudioManager.STREAM_MUSIC);
+        player.setOnPreparedListener(mp -> {
+            ready = true;
+            skipStreak = 0;
+            cancelWatchdog();
+            Song playingSong = current();
+            if (playingSong != null && badIds.remove(playingSong.id)) {
+                unmarkBadOnAgent(playingSong);
+            }
+            applyEq();
+            requestFocus();
+            if (pendingSeek > 0) {
+                try { mp.seekTo(pendingSeek); } catch (Exception ignored) {}
+                pendingSeek = 0;
+            }
+            mp.start();
+            playing = true;
+            updateSession();
+            notifyPlayState();
+            Song s = current();
+            if (s != null) {
+                maybeSaveLocal(s);
+            }
+        });
+        player.setOnCompletionListener(mp -> {
+            if (Prefs.playMode(this) == Prefs.MODE_SINGLE && ready) {
+                try {
+                    mp.seekTo(0);
+                    mp.start();
+                    playing = true;
+                    updateSession();
+                    notifyPlayState();
+                    return;
+                } catch (Exception ignored) {}
+            }
+            next();
+        });
+        player.setOnErrorListener((mp, what, extra) -> {
+            if (what == MEDIA_ERR_ABORTED) return true;
+            handlePlaybackFailure(playGeneration, current(),
+                    "播放异常（" + what + "/" + extra + "）", false);
+            return true;
+        });
+
+        session = new MediaSessionCompat(this, "NaviMusic");
+        session.setFlags(MediaSessionCompat.FLAG_HANDLES_MEDIA_BUTTONS
+                | MediaSessionCompat.FLAG_HANDLES_TRANSPORT_CONTROLS);
+        session.setMediaButtonReceiver(
+                MediaButtonReceiver.buildMediaButtonPendingIntent(this, PlaybackStateCompat.ACTION_PLAY_PAUSE));
+        session.setCallback(new MediaSessionCompat.Callback() {
+            @Override public void onPlay() { playPause(); }
+            @Override public void onPause() { pause(); }
+            @Override public void onStop() { pause(); }
+            @Override public void onSkipToNext() { next(); }
+            @Override public void onSkipToPrevious() { prev(); }
+        });
+        session.setActive(true);
+        Intent openUi = new Intent(this, MainActivity.class)
+                .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+        int uiFlags = PendingIntent.FLAG_UPDATE_CURRENT
+                | (Build.VERSION.SDK_INT >= 23 ? PendingIntent.FLAG_IMMUTABLE : 0);
+        session.setSessionActivity(PendingIntent.getActivity(this, 0, openUi, uiFlags));
+        createChannel();
+        updateSession();
+        main.postDelayed(stateSaver, 5000);
+        main.postDelayed(sleepChecker, 1000);
+        sleepDeadline = Prefs.sleepDeadline(this);
+        loadBadIds();
+    }
+
+    private void createChannel() {
+        if (Build.VERSION.SDK_INT >= 26) {
+            NotificationChannel ch = new NotificationChannel(CHANNEL, "媒体播放", NotificationManager.IMPORTANCE_LOW);
+            NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
+            if (nm != null) nm.createNotificationChannel(ch);
+        }
+    }
+
+    @Override
+    public IBinder onBind(Intent intent) {
+        return binder;
+    }
+
+    @Override
+    public int onStartCommand(Intent intent, int flags, int startId) {
+        MediaButtonReceiver.handleIntent(session, intent);
+        if (intent != null) {
+            if ("eq_changed".equals(intent.getAction())) applyEq();
+            if ("sleep_changed".equals(intent.getAction())) sleepDeadline = Prefs.sleepDeadline(this);
+        }
+        return START_STICKY;
+    }
+
+    private void checkSleepTimer() {
+        if (sleepDeadline <= 0L || System.currentTimeMillis() < sleepDeadline) return;
+        sleepDeadline = 0L;
+        Prefs.sleepDeadline(this, 0L);
+        Prefs.sleepEnabled(this, false);
+        pause();
+        main.post(() -> Toast.makeText(this, "定时停止：已暂停播放", Toast.LENGTH_SHORT).show());
+    }
+
+    private void applyEq() {
+        if (player == null) return;
+        try {
+            if (equalizer != null) {
+                try { equalizer.release(); } catch (Exception ignored) {}
+                equalizer = null;
+            }
+            equalizer = new Equalizer(0, player.getAudioSessionId());
+            EqPresets.apply(equalizer, Prefs.eqPreset(this));
+        } catch (Exception e) {
+            Api.log("equalizer unavailable: " + e.getMessage());
+        }
+    }
+
+    public void register(Callback cb) {
+        if (!callbacks.contains(cb)) callbacks.add(cb);
+        main.post(() -> {
+            cb.onSongChanged(current());
+            cb.onPlayStateChanged(playing);
+            cb.onLyricsChanged(lyrics);
+            cb.onLikeChanged(liked);
+        });
+    }
+
+    public void unregister(Callback cb) {
+        callbacks.remove(cb);
+    }
+
+    public Song current() {
+        return (index >= 0 && index < queue.size()) ? queue.get(index) : null;
+    }
+
+    public List<Song> getQueue() {
+        return new ArrayList<>(queue);
+    }
+
+    public int getIndex() {
+        return index;
+    }
+
+    public void playAt(int i) {
+        play(i);
+    }
+
+    public boolean isPlaying() {
+        return playing;
+    }
+
+    public boolean isLiked() {
+        return liked;
+    }
+
+    public Lyrics lyrics() {
+        return lyrics;
+    }
+
+    public int positionMs() {
+        if (!ready || player == null) return 0;
+        try {
+            return player.getCurrentPosition();
+        } catch (Exception e) {
+            return 0;
+        }
+    }
+
+    public int durationMs() {
+        if (!ready || player == null) return 0;
+        try {
+            return player.getDuration();
+        } catch (Exception e) {
+            return 0;
+        }
+    }
+
+    public void setQueue(List<Song> songs, int startIndex) {
+        queue = songs == null ? new ArrayList<>() : new ArrayList<>(songs);
+        play(startIndex);
+    }
+
+    public void restore(List<Song> songs, int startIndex, int position) {
+        if (songs == null || songs.isEmpty()) return;
+        queue = new ArrayList<>(songs);
+        play(startIndex, position);
+    }
+
+    private void saveState() {
+        if (queue == null || queue.isEmpty()) return;
+        Prefs.savePlayback(this, queue, index, positionMs());
+    }
+
+    private void cancelWatchdog() {
+        if (watchdog != null) {
+            main.removeCallbacks(watchdog);
+            watchdog = null;
+        }
+    }
+
+    private void fetchBadIds() {
+        try {
+            JSONObject o = Api.getJson(this, "car/unplayable", null);
+            Set<String> ids = new HashSet<>();
+            org.json.JSONArray arr = Api.array(o, "items");
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject item = arr.optJSONObject(i);
+                if (item != null) {
+                    String id = item.optString("id", "");
+                    if (!id.isEmpty()) ids.add(id);
+                }
+            }
+            synchronized (badIds) {
+                badIds.clear();
+                badIds.addAll(ids);
+            }
+            badLoaded = true;
+            Api.log("unplayable synced: " + ids.size());
+        } catch (Exception e) {
+            Api.log("unplayable sync failed: " + e.getMessage());
+        }
+    }
+
+    private void loadBadIds() {
+        badFetch = io.submit(this::fetchBadIds);
+    }
+
+    private void ensureBadIdsLoaded() {
+        if (badLoaded) return;
+        Future<?> f = badFetch;
+        if (f == null) f = io.submit(this::fetchBadIds);
+        try { f.get(2, TimeUnit.SECONDS); } catch (Exception ignored) {}
+    }
+
+    private void markBadOnAgent(final Song s, final String reason) {
+        if (s == null || s.id.isEmpty()) return;
+        synchronized (badIds) { badIds.add(s.id); }
+        io.execute(() -> {
+            try {
+                Map<String, String> p = params("id", s.id);
+                p.put("name", s.name);
+                p.put("artist", s.artist);
+                p.put("reason", reason);
+                Api.getJson(this, "car/mark_bad", p);
+            } catch (Exception ignored) {}
+        });
+    }
+
+    private void unmarkBadOnAgent(final Song s) {
+        if (s == null || s.id.isEmpty()) return;
+        io.execute(() -> {
+            try {
+                Api.getJson(this, "car/unmark_bad", params("id", s.id));
+            } catch (Exception ignored) {}
+        });
+    }
+
+    public void playPause() {
+        if (queue.isEmpty()) {
+            notifyError("请先在设置中选择歌曲类别");
+            return;
+        }
+        if (current() == null) {
+            play(0);
+        } else if (playing) {
+            pause();
+        } else {
+            play(index);
+        }
+    }
+
+    public void pause() {
+        cancelWatchdog();
+        try {
+            if (player.isPlaying()) player.pause();
+        } catch (Exception ignored) {}
+        playing = false;
+        saveState();
+        updateSession();
+        notifyPlayState();
+    }
+
+    public void refreshBadIds() {
+        badLoaded = false;
+        loadBadIds();
+    }
+
+    public void setPlayMode(int mode) {
+        Prefs.playMode(this, mode);
+        refreshBadIds();
+    }
+
+    public void next() {
+        if (queue.isEmpty()) return;
+        int n = queue.size();
+        int start;
+        if (Prefs.playMode(this) == Prefs.MODE_SHUFFLE && n > 1) {
+            start = (int) (Math.random() * n);
+            if (start == index) start = (start + 1 + (int) (Math.random() * (n - 1))) % n;
+        } else {
+            start = (index + 1) % n;
+        }
+        play(start);
+    }
+
+    public void prev() {
+        if (queue.isEmpty()) return;
+        play((index - 1 + queue.size()) % queue.size());
+    }
+
+    private void play(int i) {
+        play(i, 0);
+    }
+
+    private int findPlayableIndex(int from) {
+        if (queue.isEmpty()) return -1;
+        int n = queue.size();
+        int start = (from % n + n) % n;
+        for (int k = 0; k < n; k++) {
+            int idx = (start + k) % n;
+            Song s = queue.get(idx);
+            if (s == null || s.id.isEmpty()) continue;
+            synchronized (badIds) {
+                if (!badIds.contains(s.id)) return idx;
+            }
+        }
+        return -1;
+    }
+
+    private void play(int i, int seekMs) {
+        if (queue.isEmpty()) return;
+        ensureBadIdsLoaded();
+        int target = findPlayableIndex(i);
+        if (target < 0) {
+            cancelWatchdog();
+            ready = false;
+            playing = false;
+            saveState();
+            updateSession();
+            notifyPlayState();
+            notifyError("当前列表歌曲均在不可播放名单，请在 PC Agent 重检或清空");
+            loadBadIds();
+            return;
+        }
+        index = target;
+        pendingSeek = Math.max(0, seekMs);
+        final Song s = queue.get(index);
+        final int gen = ++playGeneration;
+        liked = false;
+        lyrics = Lyrics.empty();
+        notifySongChanged(s);
+        notifyLyrics();
+        notifyLike();
+        saveState();
+        ready = false;
+        playing = false;
+        try { player.reset(); } catch (Exception ignored) {}
+        updateSession();
+        notifyPlayState();
+        final String url = streamUrl(s);
+        io.execute(() -> {
+            loadLyrics(s);
+            checkLiked(s);
+            precheckAndPlay(gen, s, url, seekMs);
+        });
+    }
+
+    private void handlePlaybackFailure(final int gen, final Song s,
+                                       final String reason, final boolean authError) {
+        if (gen != playGeneration) return;
+        cancelWatchdog();
+        ready = false;
+        playing = false;
+        updateSession();
+        notifyPlayState();
+        if (s == null || s.id.isEmpty()) return;
+        if (authError) {
+            notifyError("访问密钥无效，请在设置页检查 X-Player-Token");
+            return;
+        }
+        synchronized (badIds) { badIds.add(s.id); }
+        markBadOnAgent(s, reason);
+        if (skipStreak >= queue.size()) {
+            notifyError("连续多曲播放异常，已暂停，请在 PC Agent 重检");
+            saveState();
+            return;
+        }
+        skipStreak++;
+        notifyError("该曲异常，即将播放下一曲");
+        next();
+    }
+
+    private void startWatchdog(final int gen, final Song s) {
+        cancelWatchdog();
+        watchdog = () -> {
+            if (gen != playGeneration) return;
+            Song cur = current();
+            if (cur == null || !s.id.equals(cur.id)) return;
+            try { player.reset(); } catch (Exception ignored) {}
+            handlePlaybackFailure(gen, s, "5 秒无响应", false);
+        };
+        main.postDelayed(watchdog, 5000);
+    }
+
+    private void precheckAndPlay(int gen, Song s, String url, int seekMs) {
+        String reason = null;
+        boolean authError = false;
+        try (Response resp = Api.clientForSave(this).newCall(
+                new Request.Builder().url(url).head().build()).execute()) {
+            String ct = resp.header("Content-Type", "");
+            if (!resp.isSuccessful() || ct == null || !ct.contains("audio")) {
+                String body = resp.body() == null ? "" : resp.body().string();
+                reason = describeAudioError(resp.code(), body);
+                authError = resp.code() == 401;
+            }
+        } catch (Exception e) {
+            reason = "无法连接音频源: " + e.getMessage();
+        }
+        final String err = reason;
+        final boolean isAuthError = authError;
+        main.post(() -> {
+            if (gen != playGeneration || current() == null || !s.id.equals(current().id)) return;
+            if (err != null) {
+                handlePlaybackFailure(gen, s, err, isAuthError);
+                return;
+            }
+            startPlayback(gen, s, url, seekMs);
+        });
+    }
+
+    private String describeAudioError(int code, String body) {
+        String msg = "";
+        try { msg = new JSONObject(body).optString("msg", ""); } catch (Exception ignored) {}
+        if (code == 422) return "该曲无完整 MP3 音源（VIP/试听或非 MP3），已自动跳过";
+        if (code == 401) return "访问密钥无效，请在设置页检查 X-Player-Token";
+        if (code == 502) return "电脑端缓存失败：" + (msg.isEmpty() ? "请查看 PC Agent" : msg);
+        return "音频不可用（HTTP " + code + "）" + (msg.isEmpty() ? "" : " · " + msg);
+    }
+
+    private void startPlayback(final int gen, final Song s, String url, int seekMs) {
+        ready = false;
+        pendingSeek = Math.max(0, seekMs);
+        try {
+            player.reset();
+            player.setDataSource(url);
+            startWatchdog(gen, s);
+            player.prepareAsync();
+        } catch (Exception e) {
+            handlePlaybackFailure(gen, s, "无法连接音频源: " + e.getMessage(), false);
+        }
+    }
+
+    private void loadLyrics(Song s) {
+        try {
+            JSONObject o = Api.getJson(this, "car/lyric", params("id", s.id));
+            String text = Api.string(o, "lrc.lyric");
+            if (text.isEmpty()) text = Api.string(o, "yrc.lyric");
+            Lyrics parsed = Lyrics.parse(text);
+            main.post(() -> {
+                if (current() != null && s.id.equals(current().id)) {
+                    lyrics = parsed;
+                    notifyLyrics();
+                }
+            });
+        } catch (Exception ignored) {}
+    }
+
+    private void checkLiked(Song s) {
+        try {
+            JSONObject o = Api.getJson(this, "car/isliked", params("id", s.id));
+            final boolean foundFinal = o.optBoolean("liked", false);
+            main.post(() -> {
+                if (current() != null && s.id.equals(current().id)) {
+                    liked = foundFinal;
+                    notifyLike();
+                }
+            });
+        } catch (Exception ignored) {}
+    }
+
+    public void toggleLike() {
+        final Song s = current();
+        if (s == null || s.id.isEmpty()) {
+            notifyError("当前没有可喜欢的歌曲");
+            return;
+        }
+        final boolean target = !liked;
+        liked = target;
+        notifyLike();
+        io.execute(() -> {
+            try {
+                Map<String, String> p = params("id", s.id);
+                p.put("like", String.valueOf(target));
+                JSONObject o = Api.getJson(this, "car/like", p);
+                if (o.optInt("code", -1) != 200) {
+                    main.post(() -> {
+                        liked = !target;
+                        notifyLike();
+                        notifyError("喜欢操作失败，请确认桌面端登录态");
+                    });
+                }
+            } catch (Exception e) {
+                main.post(() -> {
+                    liked = !target;
+                    notifyLike();
+                    notifyError("喜欢操作失败: " + e.getMessage());
+                });
+            }
+        });
+    }
+
+    private void maybeSaveLocal(Song s) {
+        if (!Prefs.autoSave(this) || s == null || s.id.isEmpty()) return;
+        if (Prefs.wifiOnly(this) && !isWifi()) return;
+        final String name = s.safeFileName();
+        if (Prefs.hasLocal(this, name)) return;
+        io.execute(() -> {
+            String url = streamUrl(s);
+            try (Response resp = Api.clientForSave(this).newCall(new Request.Builder().url(url).build()).execute()) {
+                ResponseBody body = resp.body();
+                if (!resp.isSuccessful() || body == null) return;
+                long len = body.contentLength();
+                if (len > 0 && len < 1024) return;
+                if (Build.VERSION.SDK_INT >= 29) {
+                    saveMediaStore(name, body);
+                } else {
+                    savePublicFile(name, body);
+                }
+                Prefs.markLocal(this, name);
+            } catch (Exception e) {
+                Api.log("save local failed: " + e.getMessage());
+            }
+        });
+    }
+
+    private void saveMediaStore(String name, ResponseBody body) throws Exception {
+        ContentValues cv = new ContentValues();
+        cv.put(MediaStore.Audio.Media.DISPLAY_NAME, name);
+        cv.put(MediaStore.Audio.Media.RELATIVE_PATH, "Music/NaviMusic/");
+        cv.put(MediaStore.Audio.Media.MIME_TYPE, "audio/mpeg");
+        cv.put(MediaStore.Audio.Media.IS_PENDING, 1);
+        Uri uri = getContentResolver().insert(MediaStore.Audio.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY), cv);
+        if (uri == null) throw new IllegalStateException("MediaStore insert 返回 null");
+        try (OutputStream out = getContentResolver().openOutputStream(uri, "w")) {
+            copy(body.byteStream(), out);
+        } catch (Exception e) {
+            getContentResolver().delete(uri, null, null);
+            throw e;
+        }
+        ContentValues done = new ContentValues();
+        done.put(MediaStore.Audio.Media.IS_PENDING, 0);
+        getContentResolver().update(uri, done, null, null);
+    }
+
+    private void savePublicFile(String name, ResponseBody body) throws Exception {
+        File dir = new File(android.os.Environment.getExternalStoragePublicDirectory(
+                android.os.Environment.DIRECTORY_MUSIC), "NaviMusic");
+        if (!dir.exists() && !dir.mkdirs()) throw new IllegalStateException("无法创建目录");
+        File target = new File(dir, name);
+        if (target.exists()) return;
+        File part = new File(dir, name + ".part");
+        try (OutputStream out = new FileOutputStream(part)) {
+            copy(body.byteStream(), out);
+        }
+        if (part.length() < 1024 || !target.exists() && !part.renameTo(target)) {
+            part.delete();
+            throw new IllegalStateException("写入或重命名失败");
+        }
+        MediaScannerConnection.scanFile(this, new String[]{target.getAbsolutePath()},
+                new String[]{"audio/mpeg"}, null);
+    }
+
+    private static void copy(InputStream in, OutputStream out) throws Exception {
+        byte[] buf = new byte[65536];
+        int n;
+        while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+    }
+
+    private boolean isWifi() {
+        ConnectivityManager cm = (ConnectivityManager) getSystemService(CONNECTIVITY_SERVICE);
+        if (cm == null) return false;
+        if (Build.VERSION.SDK_INT >= 23) {
+            android.net.Network net = cm.getActiveNetwork();
+            NetworkCapabilities caps = net == null ? null : cm.getNetworkCapabilities(net);
+            return caps != null && caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI);
+        }
+        android.net.NetworkInfo info = cm.getActiveNetworkInfo();
+        return info != null && info.getType() == ConnectivityManager.TYPE_WIFI;
+    }
+
+    private void requestFocus() {
+        if (Build.VERSION.SDK_INT >= 26) {
+            if (focusRequest == null) {
+                AudioAttributes attr = new AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_MEDIA)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                        .build();
+                focusRequest = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+                        .setAudioAttributes(attr)
+                        .setOnAudioFocusChangeListener(focusListener)
+                        .build();
+            }
+            audioManager.requestAudioFocus(focusRequest);
+        } else {
+            audioManager.requestAudioFocus(focusListener, AudioManager.STREAM_MUSIC,
+                    AudioManager.AUDIOFOCUS_GAIN);
+        }
+    }
+
+    private void abandonFocus() {
+        if (Build.VERSION.SDK_INT >= 26 && focusRequest != null) {
+            audioManager.abandonAudioFocusRequest(focusRequest);
+        } else {
+            audioManager.abandonAudioFocus(focusListener);
+        }
+    }
+
+    private void updateSession() {
+        Song s = current();
+        PlaybackStateCompat.Builder sb = new PlaybackStateCompat.Builder()
+                .setActions(PlaybackStateCompat.ACTION_PLAY | PlaybackStateCompat.ACTION_PAUSE
+                        | PlaybackStateCompat.ACTION_PLAY_PAUSE | PlaybackStateCompat.ACTION_SKIP_TO_NEXT
+                        | PlaybackStateCompat.ACTION_SKIP_TO_PREVIOUS)
+                .setState(playing ? PlaybackStateCompat.STATE_PLAYING : PlaybackStateCompat.STATE_PAUSED,
+                        positionMs(), 1.0f);
+        session.setPlaybackState(sb.build());
+        android.support.v4.media.MediaMetadataCompat.Builder mb =
+                new android.support.v4.media.MediaMetadataCompat.Builder()
+                        .putString(android.support.v4.media.MediaMetadataCompat.METADATA_KEY_TITLE,
+                                s == null ? getString(R.string.unknown_song) : s.name)
+                        .putString(android.support.v4.media.MediaMetadataCompat.METADATA_KEY_ARTIST,
+                                s == null ? getString(R.string.unknown_artist) : s.artist);
+        session.setMetadata(mb.build());
+        Notification n = buildNotification();
+        try {
+            if (Build.VERSION.SDK_INT >= 29) {
+                ServiceCompat.startForeground(this, NOTIFY_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK);
+            } else {
+                startForeground(NOTIFY_ID, n);
+            }
+        } catch (Exception e) {
+            Api.log("startForeground: " + e.getMessage());
+        }
+    }
+
+    private Notification buildNotification() {
+        Song s = current();
+        String title = s == null ? getString(R.string.unknown_song) : s.name;
+        String artist = s == null ? "" : s.artist;
+        Intent open = new Intent(this, MainActivity.class)
+                .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+        int piFlags = PendingIntent.FLAG_UPDATE_CURRENT
+                | (Build.VERSION.SDK_INT >= 23 ? PendingIntent.FLAG_IMMUTABLE : 0);
+        PendingIntent openApp = PendingIntent.getActivity(this, 0, open, piFlags);
+        return new NotificationCompat.Builder(this, CHANNEL)
+                .setSmallIcon(R.drawable.ic_app)
+                .setContentTitle(title)
+                .setContentText(artist)
+                .setContentIntent(openApp)
+                .setOngoing(true)
+                .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+                .addAction(R.drawable.ic_prev, "上一曲", MediaButtonReceiver.buildMediaButtonPendingIntent(
+                        this, PlaybackStateCompat.ACTION_SKIP_TO_PREVIOUS))
+                .addAction(playing ? R.drawable.ic_pause : R.drawable.ic_play, "播放",
+                        MediaButtonReceiver.buildMediaButtonPendingIntent(this, PlaybackStateCompat.ACTION_PLAY_PAUSE))
+                .addAction(R.drawable.ic_next, "下一曲", MediaButtonReceiver.buildMediaButtonPendingIntent(
+                        this, PlaybackStateCompat.ACTION_SKIP_TO_NEXT))
+                .setStyle(new MediaStyle()
+                        .setMediaSession(session.getSessionToken())
+                        .setShowActionsInCompactView(0, 1, 2))
+                .build();
+    }
+
+    private String streamUrl(Song s) {
+        String url = Api.url(this, "car/stream?id=" + s.id);
+        String token = Prefs.token(this);
+        if (!token.isEmpty()) {
+            url += "&token=" + Uri.encode(token);
+        }
+        return url;
+    }
+
+    private static Map<String, String> params(String k, String v) {
+        Map<String, String> m = new HashMap<>();
+        m.put(k, v);
+        return m;
+    }
+
+    private static Map<String, String> pageParams(int page, int size) {
+        Map<String, String> m = new HashMap<>();
+        m.put("page", String.valueOf(page));
+        m.put("size", String.valueOf(size));
+        return m;
+    }
+
+    private void notifySongChanged(Song s) {
+        main.post(() -> { for (Callback cb : callbacks) cb.onSongChanged(s); });
+    }
+
+    private void notifyPlayState() {
+        main.post(() -> { for (Callback cb : callbacks) cb.onPlayStateChanged(playing); });
+    }
+
+    private void notifyLyrics() {
+        main.post(() -> { for (Callback cb : callbacks) cb.onLyricsChanged(lyrics); });
+    }
+
+    private void notifyLike() {
+        main.post(() -> { for (Callback cb : callbacks) cb.onLikeChanged(liked); });
+    }
+
+    private void notifyError(String msg) {
+        main.post(() -> { for (Callback cb : callbacks) cb.onError(msg); });
+    }
+
+    @Override
+    public void onDestroy() {
+        super.onDestroy();
+        cancelWatchdog();
+        main.removeCallbacks(stateSaver);
+        main.removeCallbacks(sleepChecker);
+        saveState();
+        abandonFocus();
+        if (equalizer != null) {
+            try { equalizer.release(); } catch (Exception ignored) {}
+            equalizer = null;
+        }
+        try { player.release(); } catch (Exception ignored) {}
+        try { session.release(); } catch (Exception ignored) {}
+        io.shutdownNow();
+    }
+}

@@ -1,0 +1,264 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="1020" viewBox="0 0 1600 1020">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#0F1620"/>
+      <stop offset="1" stop-color="#182231"/>
+    </linearGradient>
+    <linearGradient id="playBtn" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#FFD166"/>
+      <stop offset="1" stop-color="#F4A62A"/>
+    </linearGradient>
+    <filter id="shadow" x="-20%" y="-20%" width="140%" height="140%">
+      <feDropShadow dx="0" dy="10" stdDeviation="14" flood-color="#000000" flood-opacity="0.45"/>
+    </filter>
+    <style>
+      text { font-family: "Microsoft YaHei", "PingFang SC", "Noto Sans CJK SC", sans-serif; }
+      .title { fill:#F2F6FC; font-size:30px; font-weight:700; }
+      .subtitle { fill:#8EA1B8; font-size:15px; }
+      .section { fill:#E8EFF8; font-size:18px; font-weight:700; }
+      .status { fill:#C7D3E3; font-size:12px; }
+      .song { fill:#FFFFFF; font-size:22px; font-weight:700; }
+      .songBig { fill:#FFFFFF; font-size:30px; font-weight:700; }
+      .artist { fill:#9BAAC0; font-size:13px; }
+      .artistBig { fill:#9BAAC0; font-size:15px; }
+      .lyricDim { fill:#7D8CA1; font-size:16px; }
+      .lyricActive { fill:#FFC24A; font-size:20px; font-weight:700; }
+      .lyricDimBig { fill:#7D8CA1; font-size:21px; }
+      .lyricActiveBig { fill:#FFC24A; font-size:27px; font-weight:700; }
+      .chip { fill:#1E2A38; stroke:#33445A; stroke-width:1.5; }
+      .chipText { fill:#C8D5E6; font-size:13px; }
+      .chipActive { fill:#3A2E14; stroke:#FFC24A; stroke-width:2; }
+      .chipActiveText { fill:#FFC24A; font-size:13px; font-weight:700; }
+      .noteTitle { fill:#EDF3FB; font-size:16px; font-weight:700; }
+      .noteBody { fill:#B7C5D8; font-size:13px; }
+      .small { fill:#7D8CA1; font-size:12px; }
+      .rowText { fill:#DCE6F3; font-size:14px; }
+      .rowActive { fill:#FFC24A; font-size:14px; font-weight:700; }
+    </style>
+  </defs>
+
+  <rect width="1600" height="1020" fill="url(#bg)"/>
+  <text x="60" y="56" class="title">车载极简音乐播放器 · 分屏 APK 示意图（上 30% + 下 70% 地图）</text>
+  <text x="60" y="84" class="subtitle">minSdk 24（Android 7.0 原生分屏）｜ 上窗宽扁横条布局，支持动态尺寸变更 ｜ 歌曲类别接入 /playlist/hot 与 /playlist/catlist，全部分页显示</text>
+  <line x1="60" y1="100" x2="1540" y2="100" stroke="#2A394C" stroke-width="1.5"/>
+
+  <!-- ============ 1. 分屏整机效果 ============ -->
+  <text x="70" y="132" class="section">分屏效果（上 30% 本 App · 下 70% 地图）</text>
+  <g filter="url(#shadow)">
+    <rect x="70" y="148" width="330" height="760" rx="34" fill="#25303E" stroke="#3C4B60" stroke-width="2"/>
+    <rect x="80" y="158" width="310" height="740" rx="26" fill="#0B0F14"/>
+  </g>
+  <!-- 系统状态栏 -->
+  <text x="100" y="178" class="status">9:41</text>
+  <g fill="#C7D3E3">
+    <rect x="320" y="168" width="3" height="8" rx="1"/><rect x="325" y="165" width="3" height="11" rx="1"/>
+    <rect x="330" y="162" width="3" height="14" rx="1"/><rect x="335" y="159" width="3" height="17" rx="1"/>
+    <rect x="348" y="163" width="20" height="11" rx="3" fill="none" stroke="#C7D3E3" stroke-width="1.3"/>
+    <rect x="350" y="165" width="14" height="7" rx="1.5"/>
+  </g>
+
+  <!-- 上 30% 播放器窗口：158..380（222px） -->
+  <text x="100" y="216" class="song">晴天</text>
+  <text x="100" y="234" class="artist">周杰伦 · 叶惠美</text>
+  <circle cx="320" cy="208" r="15" fill="#1A2430" stroke="#33465C" stroke-width="1.5"/>
+  <path d="M320,214 C318.5,211.5 312.5,207.5 312.5,203.5 C312.5,200 315.5,198.5 318.5,200.5 L320,202 L321.5,200.5 C324.5,198.5 327.5,200 327.5,203.5 C327.5,207.5 321.5,211.5 320,214 Z" fill="none" stroke="#C7D3E3" stroke-width="1.6" stroke-linejoin="round"/>
+  <circle cx="360" cy="208" r="19" fill="#1A2430" stroke="#33465C" stroke-width="1.5"/>
+  <g transform="translate(360,208)" fill="none" stroke="#D7E2F0" stroke-width="1.8">
+    <circle r="6.5"/><circle r="2.4"/>
+  </g>
+  <g transform="translate(360,208)" fill="#D7E2F0">
+    <rect x="-1.6" y="-12" width="3.2" height="4.5" rx="0.8"/>
+    <rect x="-1.6" y="-12" width="3.2" height="4.5" rx="0.8" transform="rotate(45)"/>
+    <rect x="-1.6" y="-12" width="3.2" height="4.5" rx="0.8" transform="rotate(90)"/>
+    <rect x="-1.6" y="-12" width="3.2" height="4.5" rx="0.8" transform="rotate(135)"/>
+    <rect x="-1.6" y="-12" width="3.2" height="4.5" rx="0.8" transform="rotate(180)"/>
+    <rect x="-1.6" y="-12" width="3.2" height="4.5" rx="0.8" transform="rotate(225)"/>
+    <rect x="-1.6" y="-12" width="3.2" height="4.5" rx="0.8" transform="rotate(270)"/>
+    <rect x="-1.6" y="-12" width="3.2" height="4.5" rx="0.8" transform="rotate(315)"/>
+  </g>
+  <line x1="100" y1="248" x2="370" y2="248" stroke="#18222E" stroke-width="1"/>
+  <text x="100" y="278" class="lyricDim">故事的小黄花</text>
+  <rect x="92" y="293" width="3" height="22" rx="1.5" fill="#FFC24A"/>
+  <text x="104" y="311" class="lyricActive">从出生那年就飘着</text>
+  <circle cx="140" cy="332" r="26" fill="#141D28" fill-opacity="0.52" stroke="#9AB0C9" stroke-opacity="0.75" stroke-width="2"/>
+  <g transform="translate(140,332)" fill="#FFFFFF" fill-opacity="0.95">
+    <rect x="-13" y="-11" width="4" height="22" rx="1.4"/><path d="M10,-11 L-5,0 L10,11 Z"/>
+  </g>
+  <circle cx="235" cy="332" r="36" fill="url(#playBtn)" fill-opacity="0.65" stroke="#FFE0A3" stroke-opacity="0.9" stroke-width="2"/>
+  <g transform="translate(235,332)" fill="#14181F">
+    <rect x="-12" y="-15" width="8" height="30" rx="2.4"/><rect x="4" y="-15" width="8" height="30" rx="2.4"/>
+  </g>
+  <circle cx="330" cy="332" r="26" fill="#141D28" fill-opacity="0.52" stroke="#9AB0C9" stroke-opacity="0.75" stroke-width="2"/>
+  <g transform="translate(330,332)" fill="#FFFFFF" fill-opacity="0.95">
+    <path d="M-10,-11 L5,0 L-10,11 Z"/><rect x="9" y="-11" width="4" height="22" rx="1.4"/>
+  </g>
+
+  <!-- 分割线与下 70% 地图 -->
+  <line x1="80" y1="380" x2="390" y2="380" stroke="#5D7A9C" stroke-width="2"/>
+  <rect x="215" y="375" width="40" height="10" rx="5" fill="#5D7A9C"/>
+  <rect x="80" y="381" width="310" height="517" fill="#101C26"/>
+  <g stroke="#243847" stroke-width="10" stroke-linecap="round" fill="none">
+    <path d="M80,470 L390,530"/><path d="M80,690 L390,620"/>
+    <path d="M160,381 L140,898"/><path d="M300,381 L340,898"/>
+  </g>
+  <g stroke="#1B2C38" stroke-width="5" stroke-linecap="round" fill="none">
+    <path d="M80,560 L390,760"/><path d="M80,820 L390,450"/>
+  </g>
+  <path d="M155,790 L165,720 L235,690 L275,600 L320,510" stroke="#FFC24A" stroke-width="7" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+  <circle cx="155" cy="790" r="10" fill="#4FD1C5" stroke="#0B0F14" stroke-width="3"/>
+  <circle cx="320" cy="510" r="9" fill="#FFC24A" stroke="#0B0F14" stroke-width="3"/>
+  <rect x="115" y="576" width="240" height="48" rx="10" fill="#0B0F14" fill-opacity="0.9" stroke="#3C4B60" stroke-width="1.5"/>
+  <text x="235" y="597" text-anchor="middle" fill="#EDF3FB" font-size="14" font-weight="700">地图 App（下 70%）</text>
+  <text x="235" y="615" text-anchor="middle" class="small">导航界面由地图应用绘制</text>
+
+  <!-- 比例标注 -->
+  <path d="M418,158 L418,380" stroke="#FFC24A" stroke-width="1.5"/>
+  <path d="M412,158 L424,158 M412,380 L424,380" stroke="#FFC24A" stroke-width="1.5"/>
+  <text x="430" y="268" fill="#FFC24A" font-size="14" font-weight="700">上 30%</text>
+  <text x="430" y="286" class="small">约 210dp 高</text>
+  <path d="M418,381 L418,898" stroke="#5D7A9C" stroke-width="1.5"/>
+  <path d="M412,381 L424,381 M412,898 L424,898" stroke="#5D7A9C" stroke-width="1.5"/>
+  <text x="430" y="620" fill="#8EA1B8" font-size="14" font-weight="700">下 70%</text>
+  <text x="430" y="638" class="small">地图</text>
+
+  <!-- ============ 2. 上 30% 横条放大 + 动态适配说明 ============ -->
+  <text x="490" y="132" class="section">上 30% 播放器横条（放大示意）</text>
+  <g filter="url(#shadow)">
+    <rect x="490" y="148" width="560" height="330" rx="16" fill="#0B0F14" stroke="#FFC24A" stroke-width="2"/>
+  </g>
+  <text x="520" y="212" class="songBig">晴天</text>
+  <text x="520" y="238" class="artistBig">周杰伦 · 叶惠美</text>
+  <circle cx="936" cy="208" r="21" fill="#1A2430" stroke="#33465C" stroke-width="1.6"/>
+  <path d="M936,218 C934,214 925,208.5 925,203 C925,198.5 929.5,196.5 933.5,199 L936,201.5 L938.5,199 C942.5,196.5 947,198.5 947,203 C947,208.5 938,214 936,218 Z" fill="none" stroke="#C7D3E3" stroke-width="2.2" stroke-linejoin="round"/>
+  <circle cx="1002" cy="208" r="28" fill="#1A2430" stroke="#33465C" stroke-width="1.8"/>
+  <g transform="translate(1002,208)" fill="none" stroke="#D7E2F0" stroke-width="2">
+    <circle r="9"/><circle r="3.2"/>
+  </g>
+  <g transform="translate(1002,208)" fill="#D7E2F0">
+    <rect x="-2" y="-15.5" width="4" height="6" rx="1"/>
+    <rect x="-2" y="-15.5" width="4" height="6" rx="1" transform="rotate(45)"/>
+    <rect x="-2" y="-15.5" width="4" height="6" rx="1" transform="rotate(90)"/>
+    <rect x="-2" y="-15.5" width="4" height="6" rx="1" transform="rotate(135)"/>
+    <rect x="-2" y="-15.5" width="4" height="6" rx="1" transform="rotate(180)"/>
+    <rect x="-2" y="-15.5" width="4" height="6" rx="1" transform="rotate(225)"/>
+    <rect x="-2" y="-15.5" width="4" height="6" rx="1" transform="rotate(270)"/>
+    <rect x="-2" y="-15.5" width="4" height="6" rx="1" transform="rotate(315)"/>
+  </g>
+  <line x1="520" y1="258" x2="1020" y2="258" stroke="#18222E" stroke-width="1"/>
+  <text x="520" y="302" class="lyricDimBig">故事的小黄花</text>
+  <rect x="512" y="318" width="4" height="30" rx="2" fill="#FFC24A"/>
+  <text x="528" y="345" class="lyricActiveBig">从出生那年就飘着</text>
+  <circle cx="610" cy="388" r="46" fill="#141D28" fill-opacity="0.52" stroke="#9AB0C9" stroke-opacity="0.75" stroke-width="2.2"/>
+  <g transform="translate(610,388)" fill="#FFFFFF" fill-opacity="0.95">
+    <rect x="-16" y="-14" width="5" height="28" rx="1.8"/><path d="M13,-14 L-6,0 L13,14 Z"/>
+  </g>
+  <circle cx="770" cy="388" r="62" fill="url(#playBtn)" fill-opacity="0.65" stroke="#FFE0A3" stroke-opacity="0.9" stroke-width="2.2"/>
+  <g transform="translate(770,388)" fill="#14181F">
+    <rect x="-15" y="-20" width="10" height="40" rx="3"/><rect x="5" y="-20" width="10" height="40" rx="3"/>
+  </g>
+  <circle cx="930" cy="388" r="46" fill="#141D28" fill-opacity="0.52" stroke="#9AB0C9" stroke-opacity="0.75" stroke-width="2.2"/>
+  <g transform="translate(930,388)" fill="#FFFFFF" fill-opacity="0.95">
+    <path d="M-13,-14 L6,0 L-13,14 Z"/><rect x="11" y="-14" width="5" height="28" rx="1.8"/>
+  </g>
+  <text x="520" y="464" class="small">半透明大按钮，可覆盖歌词</text>
+  <text x="1006" y="464" text-anchor="end" class="small">约 360dp × 210dp</text>
+
+  <rect x="490" y="502" width="560" height="396" rx="14" fill="#141D29" stroke="#2A394C" stroke-width="1.5"/>
+  <text x="516" y="538" class="noteTitle">主页面动态变更（分屏适配）要点</text>
+  <line x1="516" y1="552" x2="1024" y2="552" stroke="#2A394C" stroke-width="1"/>
+  <circle cx="528" cy="582" r="11" fill="#FFC24A"/>
+  <text x="528" y="586" text-anchor="middle" fill="#14181F" font-size="12" font-weight="700">1</text>
+  <text x="550" y="586" class="noteBody">上窗 30%：宽扁横条，歌名 + 2 行歌词 + 大号三键（≥48dp）</text>
+  <circle cx="528" cy="626" r="11" fill="#FFC24A"/>
+  <text x="528" y="630" text-anchor="middle" fill="#14181F" font-size="12" font-weight="700">2</text>
+  <text x="550" y="630" class="noteBody">全屏 / 窗口 ≥ 500dp：恢复标准四行（3 行歌词、76dp 热区）</text>
+  <circle cx="528" cy="670" r="11" fill="#FFC24A"/>
+  <text x="528" y="674" text-anchor="middle" fill="#14181F" font-size="12" font-weight="700">3</text>
+  <text x="550" y="674" class="noteBody">三键放大为半透明浮层（约 52%/65% 不透明），可压住歌词</text>
+  <circle cx="528" cy="714" r="11" fill="#FFC24A"/>
+  <text x="528" y="718" text-anchor="middle" fill="#14181F" font-size="12" font-weight="700">4</text>
+  <text x="550" y="718" class="noteBody">歌词仍按时间戳整行离散切换，无滚动动画（ST-1）</text>
+  <circle cx="528" cy="758" r="11" fill="#FFC24A"/>
+  <text x="528" y="762" text-anchor="middle" fill="#14181F" font-size="12" font-weight="700">5</text>
+  <text x="550" y="762" class="noteBody">Android 7.0 原生支持分屏：resizeableActivity=true，播放不中断</text>
+  <circle cx="528" cy="802" r="11" fill="#FFC24A"/>
+  <text x="528" y="806" text-anchor="middle" fill="#14181F" font-size="12" font-weight="700">6</text>
+  <text x="550" y="806" class="noteBody">尺寸变化时切换紧凑/标准布局，MediaSession 与队列状态保持不变</text>
+  <line x1="516" y1="832" x2="1024" y2="832" stroke="#2A394C" stroke-width="1"/>
+  <text x="516" y="860" class="small">首页喜欢键：♡ 新增喜欢 / ♥ 再次点击取消，对应 /like?like=true|false</text>
+  <text x="516" y="882" class="small">需登录 cookie；本地 Room 同步状态，离线可见上次结果并进入「我喜欢的音乐」</text>
+
+  <!-- ============ 3. 歌曲类别 / 偏好曲库 + 分类分页 ============ -->
+  <text x="1090" y="132" class="section">歌曲类别 / 偏好曲库（含 API 分类 · 分页）</text>
+  <g filter="url(#shadow)">
+    <rect x="1090" y="148" width="450" height="352" rx="18" fill="#0B0F14" stroke="#3C4B60" stroke-width="1.8"/>
+  </g>
+  <text x="1116" y="186" fill="#FFFFFF" font-size="20" font-weight="700">‹  歌曲类别 / 偏好曲库</text>
+  <text x="1514" y="186" text-anchor="end" class="small">标签 第 1 / 3 页</text>
+  <text x="1116" y="212" class="small">固定偏好</text>
+  <rect x="1116" y="222" width="182" height="34" rx="17" class="chipActive"/>
+  <text x="1207" y="244" text-anchor="middle" class="chipActiveText">✓ 收藏较高 TOP100</text>
+  <rect x="1308" y="222" width="96" height="34" rx="17" class="chip"/>
+  <text x="1356" y="244" text-anchor="middle" class="chipText">我的收藏</text>
+  <rect x="1414" y="222" width="100" height="34" rx="17" class="chip"/>
+  <text x="1464" y="244" text-anchor="middle" class="chipText">我喜欢的音乐</text>
+  <rect x="1116" y="264" width="96" height="34" rx="17" class="chip"/>
+  <text x="1164" y="286" text-anchor="middle" class="chipText">全部歌曲</text>
+  <rect x="1222" y="264" width="96" height="34" rx="17" class="chip"/>
+  <text x="1270" y="286" text-anchor="middle" class="chipText">最近播放</text>
+  <rect x="1328" y="264" width="106" height="34" rx="17" class="chip"/>
+  <text x="1381" y="286" text-anchor="middle" class="chipText">已下载本地</text>
+  <line x1="1116" y1="310" x2="1514" y2="310" stroke="#1D2733" stroke-width="1"/>
+  <text x="1116" y="332" class="small">API 分类 · /playlist/hot 热门 ＋ /playlist/catlist 全部（12 项/页）</text>
+  <rect x="1116" y="344" width="92" height="28" rx="8" class="chip"/><text x="1162" y="363" text-anchor="middle" class="chipText">华语</text>
+  <rect x="1216" y="344" width="92" height="28" rx="8" class="chip"/><text x="1262" y="363" text-anchor="middle" class="chipText">流行</text>
+  <rect x="1316" y="344" width="92" height="28" rx="8" class="chip"/><text x="1362" y="363" text-anchor="middle" class="chipText">摇滚</text>
+  <rect x="1416" y="344" width="92" height="28" rx="8" class="chip"/><text x="1462" y="363" text-anchor="middle" class="chipText">民谣</text>
+  <rect x="1116" y="380" width="92" height="28" rx="8" class="chip"/><text x="1162" y="399" text-anchor="middle" class="chipText">欧美</text>
+  <rect x="1216" y="380" width="92" height="28" rx="8" class="chip"/><text x="1262" y="399" text-anchor="middle" class="chipText">粤语</text>
+  <rect x="1316" y="380" width="92" height="28" rx="8" class="chip"/><text x="1362" y="399" text-anchor="middle" class="chipText">古风</text>
+  <rect x="1416" y="380" width="92" height="28" rx="8" class="chip"/><text x="1462" y="399" text-anchor="middle" class="chipText">电子</text>
+  <rect x="1116" y="416" width="92" height="28" rx="8" class="chip"/><text x="1162" y="435" text-anchor="middle" class="chipText">轻音乐</text>
+  <rect x="1216" y="416" width="92" height="28" rx="8" class="chip"/><text x="1262" y="435" text-anchor="middle" class="chipText">榜单</text>
+  <rect x="1316" y="416" width="92" height="28" rx="8" class="chip"/><text x="1362" y="435" text-anchor="middle" class="chipText">KTV</text>
+  <rect x="1416" y="416" width="92" height="28" rx="8" class="chip"/><text x="1462" y="435" text-anchor="middle" class="chipText">驾车</text>
+  <rect x="1116" y="456" width="76" height="30" rx="8" fill="#1E2A38" stroke="#33445A" stroke-width="1.2"/>
+  <text x="1154" y="476" text-anchor="middle" class="chipText">‹ 上一页</text>
+  <rect x="1202" y="456" width="30" height="30" rx="8" class="chipActive"/><text x="1217" y="476" text-anchor="middle" class="chipActiveText">1</text>
+  <rect x="1238" y="456" width="30" height="30" rx="8" class="chip"/><text x="1253" y="476" text-anchor="middle" class="chipText">2</text>
+  <rect x="1274" y="456" width="30" height="30" rx="8" class="chip"/><text x="1289" y="476" text-anchor="middle" class="chipText">3</text>
+  <rect x="1310" y="456" width="76" height="30" rx="8" fill="#1E2A38" stroke="#33445A" stroke-width="1.2"/>
+  <text x="1348" y="476" text-anchor="middle" class="chipText">下一页 ›</text>
+  <text x="1514" y="476" text-anchor="end" class="small">共 80+ 分类</text>
+
+  <text x="1090" y="528" class="section">选中分类 → 歌单分页 → 曲目分页</text>
+  <g filter="url(#shadow)">
+    <rect x="1090" y="544" width="450" height="354" rx="18" fill="#0B0F14" stroke="#3C4B60" stroke-width="1.8"/>
+  </g>
+  <text x="1116" y="580" fill="#FFFFFF" font-size="19" font-weight="700">华语 · 歌单（1 / 3 页）</text>
+  <text x="1514" y="580" text-anchor="end" class="small">/top/playlist?cat=华语</text>
+  <line x1="1116" y1="594" x2="1514" y2="594" stroke="#1D2733" stroke-width="1"/>
+  <rect x="1110" y="602" width="410" height="34" rx="8" fill="#2B2414"/>
+  <text x="1124" y="624" class="rowActive">01  华语热歌榜 · 收藏 128w · 100 首</text>
+  <text x="1124" y="662" class="rowText">02  华语流行精选 · 收藏 86w · 100 首</text>
+  <line x1="1116" y1="674" x2="1514" y2="674" stroke="#18222E" stroke-width="1"/>
+  <text x="1124" y="702" class="rowText">03  经典华语金曲 · 收藏 63w · 100 首</text>
+  <line x1="1116" y1="714" x2="1514" y2="714" stroke="#1D2733" stroke-width="1"/>
+  <rect x="1116" y="724" width="72" height="28" rx="7" fill="#1E2A38" stroke="#33445A" stroke-width="1.2"/>
+  <text x="1152" y="743" text-anchor="middle" class="chipText">‹ 上一页</text>
+  <rect x="1196" y="724" width="28" height="28" rx="7" class="chipActive"/><text x="1210" y="743" text-anchor="middle" class="chipActiveText">1</text>
+  <rect x="1230" y="724" width="28" height="28" rx="7" class="chip"/><text x="1244" y="743" text-anchor="middle" class="chipText">2</text>
+  <rect x="1264" y="724" width="28" height="28" rx="7" class="chip"/><text x="1278" y="743" text-anchor="middle" class="chipText">3</text>
+  <rect x="1298" y="724" width="72" height="28" rx="7" fill="#1E2A38" stroke="#33445A" stroke-width="1.2"/>
+  <text x="1334" y="743" text-anchor="middle" class="chipText">下一页 ›</text>
+  <text x="1514" y="743" text-anchor="end" class="small">20 个/页 · limit/offset</text>
+  <line x1="1116" y1="766" x2="1514" y2="766" stroke="#1D2733" stroke-width="1"/>
+  <text x="1116" y="788" class="small">选中歌单 → /playlist/track/all?limit=100 → 曲目 20 首/页（5 页）</text>
+  <text x="1124" y="816" class="rowActive">01  周杰伦 - 晴天</text>
+  <text x="1514" y="816" text-anchor="end" fill="#FFC24A" font-size="12">▶ 播放中</text>
+  <text x="1124" y="842" class="rowText">02  邓紫棋 - 光年之外</text>
+  <text x="1124" y="866" class="rowText">03  五月天 - 突然好想你</text>
+  <text x="1116" y="886" class="small">分类 → 歌单 → 曲目三级均可分页，缓存后翻页零请求</text>
+
+  <text x="60" y="980" fill="#6F8199" font-size="13">说明：本图为界面结构示意；分屏分割线、状态栏与下方地图由 Android 系统及地图 App 绘制，本 App 仅渲染上 30% 窗口内容。</text>
+</svg>

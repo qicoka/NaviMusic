@@ -1,0 +1,193 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1400" height="1420" viewBox="0 0 1400 1420">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#0F1620"/>
+      <stop offset="1" stop-color="#182231"/>
+    </linearGradient>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto">
+      <path d="M0,0 L10,5 L0,10 Z" fill="#FFC24A"/>
+    </marker>
+    <marker id="arrowDim" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M0,0 L10,5 L0,10 Z" fill="#5D7A9C"/>
+    </marker>
+    <style>
+      text { font-family: "Microsoft YaHei", "PingFang SC", "Noto Sans CJK SC", sans-serif; }
+      .title { fill:#F2F6FC; font-size:30px; font-weight:700; }
+      .subtitle { fill:#8EA1B8; font-size:14.5px; }
+      .lane { fill:#7D93AE; font-size:14px; font-weight:700; letter-spacing:1px; }
+      .boxTitle { fill:#FFFFFF; font-size:16px; font-weight:700; }
+      .boxBody { fill:#B7C5D8; font-size:12.8px; }
+      .boxBodySmall { fill:#93A6BD; font-size:11.5px; }
+      .edge { fill:#FFC24A; font-size:12px; font-weight:700; }
+      .mainLine { fill:none; stroke:#FFC24A; stroke-width:2.2; }
+      .dimLine { fill:none; stroke:#5D7A9C; stroke-width:1.6; stroke-dasharray:6 5; }
+      .tag { fill:#FFC24A; font-size:11.5px; font-weight:700; }
+    </style>
+  </defs>
+
+  <rect width="1400" height="1420" fill="url(#bg)"/>
+  <text x="50" y="56" class="title">NaviMusic 车载极简音乐播放器 · 实际部署架构与播放流程</text>
+  <text x="50" y="86" class="subtitle">APK（minSdk 24，仅存 X-Player-Token，不接触 MUSIC_U） → http://你的域名:30488/ → PC Agent（*:30488） → AlgerMusicPlayer（127.0.0.1:30489） → 网易云</text>
+  <line x1="50" y1="106" x2="1350" y2="106" stroke="#2A394C" stroke-width="1.5"/>
+
+  <text x="50" y="136" class="lane">一、端到端链路（电脑常开、AlgerMusicPlayer 常开）</text>
+
+  <!-- 链路五段 -->
+  <rect x="40" y="152" width="230" height="164" rx="12" fill="#16212E" stroke="#FFC24A" stroke-width="2"/>
+  <text x="58" y="182" class="boxTitle">手机 Android APK</text>
+  <text x="58" y="208" class="boxBodySmall">com.navimusic · NaviMusic</text>
+  <text x="58" y="230" class="boxBodySmall">设置页填写：你的域名:30488</text>
+  <text x="58" y="252" class="boxBodySmall">只保存 X-Player-Token</text>
+  <text x="58" y="274" class="boxBodySmall">NSC 放行明文 你的域名</text>
+  <text x="58" y="296" class="boxBodySmall">上 30% 播放器 + 下 70% 地图</text>
+
+  <path d="M270,232 L306,232" class="mainLine" marker-end="url(#arrow)"/>
+  <text x="273" y="220" class="edge">HTTP</text>
+
+  <rect x="310" y="152" width="230" height="164" rx="12" fill="#16212E" stroke="#3A526D" stroke-width="1.8"/>
+  <text x="328" y="182" class="boxTitle">远端入口</text>
+  <text x="328" y="208" class="boxBodySmall">路由器端口转发 30488</text>
+  <text x="328" y="230" class="boxBodySmall">公网 IPv4（无 CGNAT）</text>
+  <text x="328" y="252" class="boxBodySmall">或 VPS + frp 主动连出</text>
+  <text x="328" y="274" class="boxBodySmall">调试：adb reverse tcp:30488</text>
+  <text x="328" y="296" class="boxBodySmall">手机 127.0.0.1 ≠ 电脑</text>
+
+  <path d="M540,232 L576,232" class="mainLine" marker-end="url(#arrow)"/>
+
+  <rect x="580" y="152" width="230" height="164" rx="12" fill="#1E2A38" stroke="#FFC24A" stroke-width="2.4"/>
+  <text x="598" y="182" class="boxTitle">PC Agent（常驻）</text>
+  <text x="598" y="208" class="boxBodySmall">NaviMusic_agent.py · 单文件 Python</text>
+  <text x="598" y="230" class="boxBodySmall">监听 0.0.0.0:30488（*:30488）</text>
+  <text x="598" y="252" class="boxBodySmall">X-Player-Token 鉴权</text>
+  <text x="598" y="274" class="boxBodySmall">/car/* 代持 Cookie + 缓存 MP3</text>
+  <text x="598" y="296" class="boxBodySmall">其余路由透明转发 30489</text>
+
+  <path d="M810,232 L846,232" class="mainLine" marker-end="url(#arrow)"/>
+  <text x="813" y="220" class="edge">本机</text>
+
+  <rect x="850" y="152" width="230" height="164" rx="12" fill="#16212E" stroke="#3A526D" stroke-width="1.8"/>
+  <text x="868" y="182" class="boxTitle">AlgerMusicPlayer</text>
+  <text x="868" y="208" class="boxBodySmall">内嵌 API 顺延 127.0.0.1:30489</text>
+  <text x="868" y="230" class="boxBodySmall">原 30488 硬绑定回环不可用</text>
+  <text x="868" y="252" class="boxBodySmall">Agent 自动探测 30489–30498</text>
+  <text x="868" y="274" class="boxBodySmall">桌面端 LevelDB 已登录</text>
+  <text x="868" y="296" class="boxBodySmall">提供 netease-cloud-music-api</text>
+
+  <path d="M1080,232 L1116,232" class="mainLine" marker-end="url(#arrow)"/>
+
+  <rect x="1120" y="152" width="230" height="164" rx="12" fill="#16212E" stroke="#3A526D" stroke-width="1.8"/>
+  <text x="1138" y="182" class="boxTitle">网易云服务</text>
+  <text x="1138" y="208" class="boxBodySmall">曲库 / 歌单 / 收藏 / 喜欢</text>
+  <text x="1138" y="230" class="boxBodySmall">歌词 lrc / yrc</text>
+  <text x="1138" y="252" class="boxBodySmall">/song/url/v1?crypto=weapi</text>
+  <text x="1138" y="274" class="boxBodySmall">需 MUSIC_U 才完整</text>
+  <text x="1138" y="296" class="boxBodySmall">仅 mp3 且非试听保存落盘</text>
+
+  <line x1="50" y1="344" x2="1350" y2="344" stroke="#2A394C" stroke-width="1.5"/>
+  <text x="50" y="374" class="lane">二、APK 主流程（左侧实线）</text>
+  <text x="700" y="374" class="lane">支撑模块与 Agent 能力（右侧虚线）</text>
+
+  <!-- ============ 左侧主流程 ============ -->
+  <rect x="50" y="392" width="570" height="88" rx="12" fill="#16212E" stroke="#FFC24A" stroke-width="2"/>
+  <text x="72" y="422" class="boxTitle">① 启动读取本地配置（Prefs）</text>
+  <text x="72" y="446" class="boxBody">base_url = http://你的域名:30488/ ｜ token = X-Player-Token</text>
+  <text x="72" y="466" class="boxBodySmall">打开自动恢复上次队列/曲目/进度；EQ 预设、播放模式、定时停止 1–180 分钟即时保存</text>
+
+  <path d="M335,480 L335,504" class="mainLine" marker-end="url(#arrow)"/>
+
+  <rect x="50" y="508" width="570" height="88" rx="12" fill="#16212E" stroke="#3A526D" stroke-width="1.8"/>
+  <text x="72" y="538" class="boxTitle">② car/status 连通性检测</text>
+  <text x="72" y="562" class="boxBody">返回 上游端口 30489 · 桌面端已登录 · 今日流量；失败提示检查 Token / 端口映射</text>
+  <text x="72" y="582" class="boxBodySmall">Token 仅用于 APK ↔ Agent，MUSIC_U 始终留在电脑端 LevelDB</text>
+
+  <path d="M335,596 L335,620" class="mainLine" marker-end="url(#arrow)"/>
+
+  <rect x="50" y="624" width="570" height="104" rx="12" fill="#16212E" stroke="#3A526D" stroke-width="1.8"/>
+  <text x="72" y="654" class="boxTitle">③ 类别 / 曲库分页浏览</text>
+  <text x="72" y="678" class="boxBody">car/hot_playlists：点播率前 100 歌单（20/页）→ car/playlist_songs 全部曲目</text>
+  <text x="72" y="698" class="boxBodySmall">car/top100（收藏较高 TOP100，20 首/页）｜ car/favorites ｜ car/playlists ｜ car/songs</text>
+  <text x="72" y="716" class="boxBodySmall">点击歌曲带入队列并起播；设置改动即刻保存，无需保存按钮</text>
+
+  <path d="M335,728 L335,752" class="mainLine" marker-end="url(#arrow)"/>
+
+  <rect x="50" y="756" width="570" height="118" rx="12" fill="#1E2A38" stroke="#FFC24A" stroke-width="2.2"/>
+  <text x="72" y="786" class="boxTitle">④ 主页面四行 · 分屏动态适配</text>
+  <text x="72" y="810" class="boxBody">一行：歌名 + 播放模式 / 喜欢心形 / 设置齿轮 ｜ 二、三行：歌词窗口（整行离散切换）</text>
+  <text x="72" y="830" class="boxBody">四行：上一曲 / 带环形进度条的播放暂停 / 下一曲，半透明大按钮浮层允许压住歌词</text>
+  <text x="72" y="850" class="boxBodySmall">窗口 &lt; 320dp（上 30% 横条）：隐藏前后歌词行，按钮缩至 54/72dp；全屏 72/92dp</text>
+
+  <path d="M335,874 L335,898" class="mainLine" marker-end="url(#arrow)"/>
+  <text x="347" y="892" class="edge">点击 / 蓝牙线控</text>
+
+  <rect x="50" y="902" width="570" height="100" rx="12" fill="#16212E" stroke="#3A526D" stroke-width="1.8"/>
+  <text x="72" y="932" class="boxTitle">⑤ PlaybackService（前台服务 + MediaSessionCompat）</text>
+  <text x="72" y="956" class="boxBody">onCreate 立即 updateSession() → startForeground，规避 Android 8+ FGS ANR</text>
+  <text x="72" y="976" class="boxBodySmall">MediaPlayer + 音频焦点 + 常驻通知栏 + MediaButtonReceiver 响应车机/耳机按键</text>
+
+  <path d="M335,1002 L335,1026" class="mainLine" marker-end="url(#arrow)"/>
+
+  <rect x="50" y="1030" width="570" height="112" rx="12" fill="#16212E" stroke="#FFC24A" stroke-width="2"/>
+  <text x="72" y="1060" class="boxTitle">⑥ car/stream?id=&amp;token= 取音频并播放</text>
+  <text x="72" y="1084" class="boxBody">Agent 带本地 Cookie 调 /song/url/v1，校验 type=mp3 且无 freeTrialInfo</text>
+  <text x="72" y="1104" class="boxBodySmall">HEAD 预检 + 5 秒 watchdog：异常提示并自动跳下一曲；badIds 黑名单直接跳过</text>
+  <text x="72" y="1124" class="boxBodySmall">支持 → 缓存 歌手-歌曲.mp3 并以 Range 206 返回；失败上报 /car/mark_bad 供 GUI 重检</text>
+
+  <path d="M335,1142 L335,1166" class="mainLine" marker-end="url(#arrow)"/>
+
+  <rect x="50" y="1170" width="570" height="112" rx="12" fill="#16212E" stroke="#3A526D" stroke-width="1.8"/>
+  <text x="72" y="1200" class="boxTitle">⑦ 歌词同步 / 喜欢切换 / 本地落盘</text>
+  <text x="72" y="1224" class="boxBody">car/lyric（LRC/YRC）按进度整行切换 ｜ car/isliked 精确判断收藏 ｜ car/like 传 like=true/false</text>
+  <text x="72" y="1244" class="boxBodySmall">保存：API 29+ MediaStore + RELATIVE_PATH + IS_PENDING；API 24–28 公共目录 + 扫描</text>
+  <text x="72" y="1264" class="boxBodySmall">文件命名 歌手-歌曲.mp3，同名去重，保存不阻塞播放；播完自动下一曲</text>
+
+  <!-- ============ 右侧支撑 ============ -->
+  <rect x="700" y="392" width="640" height="156" rx="12" fill="#121A25" stroke="#2A394C" stroke-width="1.5"/>
+  <text x="722" y="422" class="boxTitle">设置页与配置持久化</text>
+  <text x="722" y="446" class="boxBodySmall">API 地址、X-Player-Token、测试连接、歌单入口、EQ 预设、定时停止、自动保存 / 仅 Wi-Fi</text>
+  <text x="722" y="466" class="boxBodySmall">SharedPreferences navimusic_prefs 即时保存；token 用 XML 直接写入，勿用 adb input text</text>
+  <text x="722" y="486" class="boxBodySmall">明文 HTTP 白名单：network_security_config.xml 放行 你的域名 / 127.0.0.1 / 10.0.2.2</text>
+  <text x="722" y="522" class="tag">android:resizeableActivity="true" · minSdk 24 / targetSdk 34</text>
+  <path d="M700,470 L624,470" class="dimLine" marker-end="url(#arrowDim)"/>
+
+  <rect x="700" y="572" width="640" height="196" rx="12" fill="#121A25" stroke="#FFC24A" stroke-width="1.6"/>
+  <text x="722" y="602" class="boxTitle">PC Agent /car/* 接口（Cookie 不出电脑）</text>
+  <text x="722" y="628" class="boxBodySmall">GET /car/status        连通状态、上游端口、登录态、当日流量</text>
+  <text x="722" y="648" class="boxBodySmall">GET /car/categories    固定偏好 + /playlist/hot + /playlist/catlist 分页</text>
+  <text x="722" y="668" class="boxBodySmall">GET /car/top100        收藏较高 TOP100 分页（20 首/页）</text>
+  <text x="722" y="688" class="boxBodySmall">GET /car/favorites     我喜欢的音乐 ｜ /car/isliked 判断 ｜ /car/like 标记/取消</text>
+  <text x="722" y="708" class="boxBodySmall">GET /car/hot_playlists 点播率前 100 ｜ /car/playlist_songs 歌单全部曲目</text>
+  <text x="722" y="728" class="boxBodySmall">GET /car/lyric 歌词 ｜ /car/stream 音频流 + MP3 缓存 + Range ｜ /car/unplayable 不可播列表</text>
+  <text x="722" y="748" class="boxBodySmall">/car/mark_bad · /car/unmark_bad · /car/unplayable/recheck ｜ 其余请求透明转发 30489</text>
+  <path d="M700,650 L624,650 L624,676" class="dimLine" marker-end="url(#arrowDim)"/>
+
+  <rect x="700" y="792" width="640" height="158" rx="12" fill="#121A25" stroke="#2A394C" stroke-width="1.5"/>
+  <text x="722" y="822" class="boxTitle">车载 UI 与驾驶安全约束</text>
+  <text x="722" y="846" class="boxBodySmall">深色高对比：背景 #0B0F14、白字、琥珀 #FFC24A 高亮当前歌词与播放键</text>
+  <text x="722" y="866" class="boxBodySmall">歌词整行离散切换，不做自动滚动或动画；半透明控制键 (#D9141D28 / #B3FFC24A)</text>
+  <text x="722" y="886" class="boxBodySmall">上 30% 横条：高度 &lt; 320dp 自动切 compact；拖分隔线改变高度时实时重算</text>
+  <text x="722" y="906" class="boxBodySmall">下 70% 交给地图；Android Auto 投屏时播放界面由系统渲染</text>
+  <path d="M700,860 L624,860 L624,810" class="dimLine" marker-end="url(#arrowDim)"/>
+
+  <rect x="700" y="974" width="640" height="168" rx="12" fill="#121A25" stroke="#2A394C" stroke-width="1.5"/>
+  <text x="722" y="1004" class="boxTitle">双端本地保存：歌手-歌曲.mp3</text>
+  <text x="722" y="1028" class="boxBodySmall">PC Agent 缓存目录：Music/NaviMusic/（NaviMusic_cache.json 索引）</text>
+  <text x="722" y="1048" class="boxBodySmall">手机端 auto_save 下载到 Music/NaviMusic/（MediaStore 或公共目录 + 扫描）</text>
+  <text x="722" y="1068" class="boxBodySmall">清洗 \ / : * ? " &lt; &gt; | 与控制字符；同名已存在则跳过，避免重复下载</text>
+  <text x="722" y="1088" class="boxBodySmall">仅 type=mp3 且无 freeTrialInfo 允许 .mp3；flac/m4a/试听返回 422 不硬写后缀</text>
+  <path d="M700,1050 L624,1050 L624,1090" class="dimLine" marker-end="url(#arrowDim)"/>
+
+  <rect x="700" y="1166" width="640" height="196" rx="12" fill="#121A25" stroke="#FFC24A" stroke-width="1.6"/>
+  <text x="722" y="1196" class="boxTitle">桌面端登录态 + GUI 流量统计</text>
+  <text x="722" y="1220" class="boxBodySmall">read_desktop_cookie() 读取 %APPDATA%\AlgerMusicPlayer\Local Storage\leveldb</text>
+  <text x="722" y="1240" class="boxBodySmall">正则提取 MUSIC_U 与 __csrf（utf-16-le / utf-8），无需 APK 填写 cookie</text>
+  <text x="722" y="1260" class="boxBodySmall">GUI：30 天流量、不可播放列表、重检 / 清空；默认不显示日志控制台（--console 可开）</text>
+  <text x="722" y="1280" class="boxBodySmall">SQLite NaviMusic_traffic.db：daily(day, api_up, api_down, audio_down, requests)</text>
+  <text x="722" y="1300" class="boxBodySmall">显示近 30 天每日流量，超过 30 天自动清理；区分 API 下行与音频下行</text>
+  <text x="722" y="1334" class="tag">NaviMusic_config.json / NaviMusic_unplayable.json 仅存本机，已加入 .gitignore</text>
+  <path d="M700,1260 L624,1260 L624,1226" class="dimLine" marker-end="url(#arrowDim)"/>
+
+  <text x="50" y="1340" fill="#6F8199" font-size="13">实线：手机主流程与音频/数据路径</text>
+  <text x="50" y="1362" fill="#6F8199" font-size="13">虚线：配置、PC Agent 能力与平台支撑</text>
+  <rect x="50" y="1378" width="1290" height="28" rx="6" fill="#121A25" stroke="#2A394C"/>
+  <text x="68" y="1397" fill="#93A6BD" font-size="12">关键前提：远端 30488 必须落到 PC Agent 的 0.0.0.0:30488，而非 AlgerMusicPlayer 的 127.0.0.1:30488；无公网 IPv4 时用 VPS + frp 把远端端口反代到本机 Agent。</text>
+</svg>

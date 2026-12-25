@@ -1,0 +1,56 @@
+package com.navimusic;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+public class Song {
+    public String id;
+    public String name;
+    public String artist;
+
+    public Song(String id, String name, String artist) {
+        this.id = id;
+        this.name = name;
+        this.artist = artist;
+    }
+
+    public static Song fromJson(JSONObject o) {
+        try {
+            String id = o.optString("id", "");
+            String name = o.optString("name", o.optString("title", "未知歌曲"));
+            String artist = "未知歌手";
+            JSONArray ar = o.optJSONArray("ar");
+            if (ar == null) ar = o.optJSONArray("artists");
+            if (ar != null && ar.length() > 0) {
+                JSONObject a = ar.optJSONObject(0);
+                if (a != null) artist = a.optString("name", artist);
+            } else if (o.has("artist")) {
+                Object obj = o.opt("artist");
+                if (obj instanceof String) artist = (String) obj;
+                else if (obj instanceof JSONObject) artist = ((JSONObject) obj).optString("name", artist);
+            }
+            return new Song(id, name, artist);
+        } catch (Exception e) {
+            return new Song("", "未知歌曲", "未知歌手");
+        }
+    }
+
+    public String display() {
+        return artist + " - " + name;
+    }
+
+    public String safeFileName() {
+        String a = clean(artist, "未知歌手");
+        String n = clean(name, "未知歌曲");
+        return a + "-" + n + ".mp3";
+    }
+
+    private static String clean(String s, String fallback) {
+        if (s == null) return fallback;
+        s = s.replaceAll("[\\\\/:*?\"<>|\\x00-\\x1f]", "_").trim();
+        s = s.replaceAll("\\s+", " ").replaceAll("\\.+$", "");
+        while (s.startsWith(".")) s = s.substring(1);
+        if (s.length() > 60) s = s.substring(0, 60);
+        return s.isEmpty() ? fallback : s;
+    }
+}

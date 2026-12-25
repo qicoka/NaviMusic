@@ -1,0 +1,154 @@
+package com.navimusic;
+
+import android.content.Intent;
+import android.os.Bundle;
+import android.widget.ArrayAdapter;
+import android.widget.Button;
+import android.widget.EditText;
+import android.widget.SeekBar;
+import android.widget.Spinner;
+import android.widget.Switch;
+import android.widget.TextView;
+
+import org.json.JSONObject;
+
+import java.util.concurrent.Executors;
+
+public class SettingsActivity extends android.app.Activity {
+    private EditText apiInput;
+    private EditText tokenInput;
+    private Switch autoSave;
+    private Switch wifiOnly;
+    private Switch sleepSwitch;
+    private SeekBar sleepSeek;
+    private TextView sleepValueText;
+    private Spinner eqSpinner;
+    private TextView statusText;
+
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        setContentView(R.layout.activity_settings);
+
+        apiInput = findViewById(R.id.apiInput);
+        tokenInput = findViewById(R.id.tokenInput);
+        autoSave = findViewById(R.id.autoSaveSwitch);
+        wifiOnly = findViewById(R.id.wifiSwitch);
+        sleepSwitch = findViewById(R.id.sleepSwitch);
+        sleepSeek = findViewById(R.id.sleepSeek);
+        sleepValueText = findViewById(R.id.sleepValueText);
+        eqSpinner = findViewById(R.id.eqSpinner);
+        statusText = findViewById(R.id.statusText);
+
+        apiInput.setText(Prefs.baseUrl(this));
+        tokenInput.setText(Prefs.token(this));
+        autoSave.setChecked(Prefs.autoSave(this));
+        wifiOnly.setChecked(Prefs.wifiOnly(this));
+        sleepSwitch.setChecked(Prefs.sleepEnabled(this));
+        sleepSeek.setProgress(Prefs.sleepMinutes(this) - 1);
+        updateSleepLabel();
+
+        sleepSeek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
+                if (!fromUser) return;
+                Prefs.sleepMinutes(SettingsActivity.this, progress + 1);
+                if (sleepSwitch.isChecked()) {
+                    Prefs.sleepDeadline(SettingsActivity.this,
+                            System.currentTimeMillis() + (progress + 1) * 60_000L);
+                    startService(new Intent(SettingsActivity.this, PlaybackService.class).setAction("sleep_changed"));
+                }
+                updateSleepLabel();
+                statusText.setText("设置已自动保存");
+            }
+            @Override public void onStartTrackingTouch(SeekBar seekBar) {}
+            @Override public void onStopTrackingTouch(SeekBar seekBar) {}
+        });
+        sleepSwitch.setOnCheckedChangeListener((btn, checked) -> {
+            Prefs.sleepEnabled(SettingsActivity.this, checked);
+            long deadline = checked ? System.currentTimeMillis() + Prefs.sleepMinutes(SettingsActivity.this) * 60_000L : 0L;
+            Prefs.sleepDeadline(SettingsActivity.this, deadline);
+            startService(new Intent(SettingsActivity.this, PlaybackService.class).setAction("sleep_changed"));
+            updateSleepLabel();
+            statusText.setText("设置已自动保存");
+        });
+
+        ArrayAdapter<String> eqAdapter = new ArrayAdapter<>(this,
+                android.R.layout.simple_spinner_dropdown_item, EqPresets.NAMES);
+        eqSpinner.setAdapter(eqAdapter);
+        String currentEq = Prefs.eqPreset(this);
+        for (int i = 0; i < EqPresets.NAMES.length; i++) {
+            if (EqPresets.NAMES[i].equals(currentEq)) { eqSpinner.setSelection(i); break; }
+        }
+        eqSpinner.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener() {
+            @Override public void onItemSelected(android.widget.AdapterView<?> parent, android.view.View view, int pos, long id) {
+                Prefs.eqPreset(SettingsActivity.this, EqPresets.NAMES[pos]);
+                startService(new Intent(SettingsActivity.this, PlaybackService.class).setAction("eq_changed"));
+                statusText.setText("EQ 已自动保存并生效");
+            }
+            @Override public void onNothingSelected(android.widget.AdapterView<?> parent) {}
+        });
+
+        android.text.TextWatcher textWatcher = new android.text.TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+            @Override public void onTextChanged(CharSequence s, int start, int before, int count) {}
+            @Override public void afterTextChanged(android.text.Editable s) {
+                Prefs.baseUrl(SettingsActivity.this, apiInput.getText().toString());
+                Prefs.token(SettingsActivity.this, tokenInput.getText().toString());
+                statusText.setText("设置已自动保存");
+            }
+        };
+        apiInput.addTextChangedListener(textWatcher);
+        tokenInput.addTextChangedListener(textWatcher);
+
+        android.widget.CompoundButton.OnCheckedChangeListener toggleWatcher = (btn, checked) -> {
+            Prefs.autoSave(SettingsActivity.this, autoSave.isChecked());
+            Prefs.wifiOnly(SettingsActivity.this, wifiOnly.isChecked());
+            statusText.setText("设置已自动保存");
+        };
+        autoSave.setOnCheckedChangeListener(toggleWatcher);
+        wifiOnly.setOnCheckedChangeListener(toggleWatcher);
+
+        findViewById(R.id.testBtn).setOnClickListener(v -> {
+            save();
+            statusText.setText("正在连接...");
+            Executors.newSingleThreadExecutor().execute(() -> {
+                try {
+                    JSONObject o = Api.getJson(this, "car/status", null);
+                    String msg = "已连通 · 上游端口 " + o.optInt("upstream_port")
+                            + " · " + (o.optBoolean("logged_in") ? "桌面端已登录" : "未登录（需扫码）");
+                    runOnUiThread(() -> statusText.setText(msg));
+                } catch (Exception e) {
+                    runOnUiThread(() -> statusText.setText("连接失败: " + e.getMessage()));
+                }
+            });
+        });
+
+        findViewById(R.id.categoryBtn).setOnClickListener(v -> {
+            save();
+            startActivity(new Intent(this, CategoryActivity.class));
+        });
+    }
+
+    private void updateSleepLabel() {
+        int minutes = Prefs.sleepMinutes(this);
+        if (!sleepSwitch.isChecked()) {
+            sleepValueText.setText(minutes + " 分钟后停止（未开启）");
+            return;
+        }
+        long left = Prefs.sleepDeadline(this) - System.currentTimeMillis();
+        if (left > 0) {
+            int leftMin = (int) ((left + 59_999L) / 60_000L);
+            sleepValueText.setText("已开启 · 约 " + leftMin + " 分钟后停止（设定 " + minutes + " 分钟）");
+        } else {
+            sleepValueText.setText("已开启 · " + minutes + " 分钟后停止");
+        }
+    }
+
+    private void save() {
+        Prefs.baseUrl(this, apiInput.getText().toString());
+        Prefs.token(this, tokenInput.getText().toString());
+        Prefs.autoSave(this, autoSave.isChecked());
+        Prefs.wifiOnly(this, wifiOnly.isChecked());
+        Prefs.eqPreset(this, EqPresets.NAMES[eqSpinner.getSelectedItemPosition()]);
+    }
+}

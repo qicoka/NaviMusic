@@ -1,0 +1,167 @@
+package com.navimusic;
+
+import android.content.Context;
+import android.content.SharedPreferences;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.util.ArrayList;
+import java.util.List;
+
+public final class Prefs {
+    private static final String NAME = "navimusic_prefs";
+    public static final String DEFAULT_URL = "http://example.com:30488/";
+    private static final String KEY_QUEUE = "playback_queue";
+    private static final String KEY_INDEX = "playback_index";
+    private static final String KEY_POSITION = "playback_position";
+    private static final String KEY_EQ = "eq_preset";
+    private static final String KEY_PLAY_MODE = "play_mode";
+    private static final String KEY_SLEEP_ENABLED = "sleep_enabled";
+    private static final String KEY_SLEEP_MINUTES = "sleep_minutes";
+    private static final String KEY_SLEEP_DEADLINE = "sleep_deadline";
+    public static final String DEFAULT_EQ = "手机外放 · 清晰（推荐）";
+    public static final int MODE_ORDER = 0;
+    public static final int MODE_SINGLE = 1;
+    public static final int MODE_SHUFFLE = 2;
+
+    private Prefs() {}
+
+    private static SharedPreferences sp(Context c) {
+        return c.getApplicationContext().getSharedPreferences(NAME, Context.MODE_PRIVATE);
+    }
+
+    public static String baseUrl(Context c) {
+        String v = sp(c).getString("base_url", DEFAULT_URL);
+        return (v == null || v.trim().isEmpty()) ? DEFAULT_URL : v.trim();
+    }
+
+    public static void baseUrl(Context c, String v) {
+        sp(c).edit().putString("base_url", v == null ? "" : v.trim()).apply();
+    }
+
+    public static String token(Context c) {
+        String v = sp(c).getString("token", "");
+        return v == null ? "" : v.trim();
+    }
+
+    public static void token(Context c, String v) {
+        sp(c).edit().putString("token", v == null ? "" : v.trim()).apply();
+    }
+
+    public static boolean autoSave(Context c) {
+        return sp(c).getBoolean("auto_save", true);
+    }
+
+    public static void autoSave(Context c, boolean v) {
+        sp(c).edit().putBoolean("auto_save", v).apply();
+    }
+
+    public static boolean wifiOnly(Context c) {
+        return sp(c).getBoolean("wifi_only", false);
+    }
+
+    public static void wifiOnly(Context c, boolean v) {
+        sp(c).edit().putBoolean("wifi_only", v).apply();
+    }
+
+    public static boolean hasLocal(Context c, String key) {
+        return sp(c).getBoolean("local_" + safeKey(key), false);
+    }
+
+    public static void markLocal(Context c, String key) {
+        sp(c).edit().putBoolean("local_" + safeKey(key), true).apply();
+    }
+
+    public static void savePlayback(Context c, List<Song> queue, int index, int positionMs) {
+        JSONArray arr = new JSONArray();
+        if (queue != null) {
+            int n = Math.min(queue.size(), 100);
+            for (int i = 0; i < n; i++) {
+                Song s = queue.get(i);
+                if (s == null) continue;
+                try {
+                    JSONObject o = new JSONObject();
+                    o.put("id", s.id == null ? "" : s.id);
+                    o.put("name", s.name == null ? "" : s.name);
+                    o.put("artist", s.artist == null ? "" : s.artist);
+                    arr.put(o);
+                } catch (Exception ignored) {}
+            }
+        }
+        sp(c).edit()
+                .putString(KEY_QUEUE, arr.toString())
+                .putInt(KEY_INDEX, Math.max(0, index))
+                .putInt(KEY_POSITION, Math.max(0, positionMs))
+                .apply();
+    }
+
+    public static List<Song> loadQueue(Context c) {
+        List<Song> out = new ArrayList<>();
+        try {
+            JSONArray arr = new JSONArray(sp(c).getString(KEY_QUEUE, "[]"));
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject o = arr.optJSONObject(i);
+                if (o != null) out.add(new Song(o.optString("id"), o.optString("name"), o.optString("artist")));
+            }
+        } catch (Exception ignored) {}
+        return out;
+    }
+
+    public static int playbackIndex(Context c) {
+        return Math.max(0, sp(c).getInt(KEY_INDEX, 0));
+    }
+
+    public static int playbackPosition(Context c) {
+        return Math.max(0, sp(c).getInt(KEY_POSITION, 0));
+    }
+
+    public static String eqPreset(Context c) {
+        String v = sp(c).getString(KEY_EQ, DEFAULT_EQ);
+        return v == null || !EqPresets.exists(v) ? DEFAULT_EQ : v;
+    }
+
+    public static void eqPreset(Context c, String v) {
+        sp(c).edit().putString(KEY_EQ, v == null || !EqPresets.exists(v) ? "关闭" : v).apply();
+    }
+
+    public static int playMode(Context c) {
+        int v = sp(c).getInt(KEY_PLAY_MODE, MODE_ORDER);
+        return (v >= MODE_ORDER && v <= MODE_SHUFFLE) ? v : MODE_ORDER;
+    }
+
+    public static void playMode(Context c, int mode) {
+        int v = (mode >= MODE_ORDER && mode <= MODE_SHUFFLE) ? mode : MODE_ORDER;
+        sp(c).edit().putInt(KEY_PLAY_MODE, v).apply();
+    }
+
+    public static boolean sleepEnabled(Context c) {
+        return sp(c).getBoolean(KEY_SLEEP_ENABLED, false);
+    }
+
+    public static void sleepEnabled(Context c, boolean v) {
+        sp(c).edit().putBoolean(KEY_SLEEP_ENABLED, v).apply();
+    }
+
+    public static int sleepMinutes(Context c) {
+        int v = sp(c).getInt(KEY_SLEEP_MINUTES, 30);
+        return (v >= 1 && v <= 180) ? v : 30;
+    }
+
+    public static void sleepMinutes(Context c, int minutes) {
+        int v = Math.max(1, Math.min(180, minutes));
+        sp(c).edit().putInt(KEY_SLEEP_MINUTES, v).apply();
+    }
+
+    public static long sleepDeadline(Context c) {
+        return sp(c).getLong(KEY_SLEEP_DEADLINE, 0L);
+    }
+
+    public static void sleepDeadline(Context c, long deadlineMs) {
+        sp(c).edit().putLong(KEY_SLEEP_DEADLINE, Math.max(0L, deadlineMs)).apply();
+    }
+
+    private static String safeKey(String key) {
+        return key == null ? "" : key.replaceAll("[^A-Za-z0-9_\\-]", "_");
+    }
+}
