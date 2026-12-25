@@ -101,6 +101,7 @@ public class PlaybackService extends Service {
     private int serverSuccessStreak = 0;
     private boolean localInterleave = false;
     private volatile List<Song> localSongs = new ArrayList<>();
+    private volatile Map<String, String> localFileMap = new HashMap<>();
     private Runnable watchdog = null;
     private final Set<String> badIds = new HashSet<>();
     private volatile boolean badLoaded = false;
@@ -208,9 +209,15 @@ public class PlaybackService extends Service {
     }
 
     private void loadLocalSongs() {
-        localSongs = LocalMusic.load(this);
-        Api.log("local songs loaded: " + localSongs.size()
-                + (localSongs.isEmpty() ? "" : " first=" + localSongs.get(0).localUri));
+        List<Song> found = LocalMusic.load(this);
+        Map<String, String> map = new HashMap<>();
+        for (Song s : found) {
+            if (s.id.startsWith("local:")) map.put(s.id.substring(6), s.localUri);
+        }
+        localSongs = found;
+        localFileMap = map;
+        Api.log("local songs loaded: " + found.size()
+                + (found.isEmpty() ? "" : " first=" + found.get(0).localUri));
     }
 
     private void createChannel() {
@@ -329,7 +336,9 @@ public class PlaybackService extends Service {
         if (songs == null || songs.isEmpty()) return;
         List<Song> saved = new ArrayList<>(songs);
         boolean hasLocal = false;
-        for (Song s : saved) if (s != null && s.isLocal()) { hasLocal = true; break; }
+        for (Song s : saved) {
+            if (s != null && s.id.startsWith("local:")) { hasLocal = true; break; }
+        }
         if (localInterleave && !hasLocal) {
             queue = maybeMixQueue(saved, startIndex);
         } else if (!localInterleave && hasLocal) {
@@ -348,7 +357,7 @@ public class PlaybackService extends Service {
         for (int i = 0; i < in.size(); i++) {
             Song s = in.get(i);
             if (s == null) continue;
-            if (s.isLocal()) {
+            if (s.id.startsWith("local:")) {
                 if (i < atIndex) removedBefore++;
             } else {
                 out.add(s);
@@ -362,7 +371,7 @@ public class PlaybackService extends Service {
     /** 按「1 首本地 + 3 首服务器」在 afterPos 之后插入本地已下载歌曲。 */
     private List<Song> maybeMixQueue(List<Song> base, int afterPos) {
         List<Song> clean = new ArrayList<>();
-        for (Song s : base) if (s != null && !s.isLocal()) clean.add(s);
+        for (Song s : base) if (s != null && !s.id.startsWith("local:")) clean.add(s);
         if (!localInterleave || clean.isEmpty()) return clean;
         List<Song> locals = localSongs;
         if (locals.isEmpty()) {
@@ -587,7 +596,15 @@ public class PlaybackService extends Service {
         }
         index = target;
         pendingSeek = Math.max(0, seekMs);
-        final Song s = queue.get(index);
+        Song selected = queue.get(index);
+        if (!selected.isLocal()) {
+            String localUri = localFileMap.get(selected.safeFileName());
+            if (localUri != null) {
+                selected = new Song(selected.id, selected.name, selected.artist, localUri);
+                queue.set(index, selected);
+            }
+        }
+        final Song s = selected;
         final int gen = ++playGeneration;
         liked = false;
         lyrics = Lyrics.empty();
@@ -629,6 +646,12 @@ public class PlaybackService extends Service {
         }
         if (s.isLocal()) {
             Api.log("local playback failed: " + s.localUri + " · " + reason);
+            if (!s.id.startsWith("local:") && index >= 0 && index < queue.size()) {
+                Song cur = queue.get(index);
+                if (cur != null && s.id.equals(cur.id)) {
+                    queue.set(index, new Song(s.id, s.name, s.artist, ""));
+                }
+            }
             if (skipStreak >= Math.max(1, queue.size())) {
                 notifyError("本地歌曲连续播放异常，已暂停");
                 saveState();
@@ -737,11 +760,23 @@ public class PlaybackService extends Service {
     }
 
     private void loadLyrics(Song s) {
-        if (s.isLocal()) return;
+        String text = LocalMusic.readLyrics(this, s);
+        if (!text.isEmpty()) {
+            Lyrics parsed = Lyrics.parse(text);
+            main.post(() -> {
+                if (current() != null && s.id.equals(current().id)) {
+                    lyrics = parsed;
+                    notifyLyrics();
+                }
+            });
+            return;
+        }
+        if (s.id.startsWith("local:")) return;
         try {
             JSONObject o = Api.getJson(this, "car/lyric", params("id", s.id));
-            String text = Api.string(o, "lrc.lyric");
+            text = Api.string(o, "lrc.lyric");
             if (text.isEmpty()) text = Api.string(o, "yrc.lyric");
+            if (!text.isEmpty()) LocalMusic.saveLyrics(this, s, text);
             Lyrics parsed = Lyrics.parse(text);
             main.post(() -> {
                 if (current() != null && s.id.equals(current().id)) {

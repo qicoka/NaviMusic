@@ -8,10 +8,15 @@ import android.os.Environment;
 import android.provider.MediaStore;
 
 import java.io.File;
+import java.io.FileOutputStream;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
-/** 读取手机端「Music/NaviMusic/」下已经下载的 MP3，用于服务器断连时穿插播放。 */
+/** 手机端本地优先资源：已下载 MP3 索引 + 歌词/封面缓存。 */
 public final class LocalMusic {
     private static final String DIR = "Music/NaviMusic";
 
@@ -62,6 +67,69 @@ public final class LocalMusic {
             }
         }
         return out;
+    }
+
+    /** 返回「歌手-歌曲.mp3 文件名 → content:// Uri」映射，用于按歌名优先命中本地音频。 */
+    public static Map<String, String> index(Context c) {
+        Map<String, String> out = new HashMap<>();
+        for (Song s : load(c)) {
+            if (s.id.startsWith("local:")) out.put(s.id.substring(6), s.localUri);
+        }
+        return out;
+    }
+
+    public static String readLyrics(Context c, Song s) {
+        File f = new File(cacheDir(c, "lyrics"), key(s) + ".lrc");
+        try {
+            return new String(Files.readAllBytes(f.toPath()), StandardCharsets.UTF_8);
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
+    public static void saveLyrics(Context c, Song s, String text) {
+        if (text == null || text.trim().isEmpty()) return;
+        File dir = cacheDir(c, "lyrics");
+        File f = new File(dir, key(s) + ".lrc");
+        try (FileOutputStream out = new FileOutputStream(f)) {
+            out.write(text.getBytes(StandardCharsets.UTF_8));
+        } catch (Exception e) {
+            Api.log("save lyrics failed: " + e.getMessage());
+        }
+    }
+
+    public static byte[] readCover(Context c, Song s) {
+        File f = new File(cacheDir(c, "covers"), key(s) + ".jpg");
+        try {
+            byte[] data = Files.readAllBytes(f.toPath());
+            return data.length >= 100 ? data : null;
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    public static void saveCover(Context c, Song s, byte[] data) {
+        if (data == null || data.length < 100) return;
+        File dir = cacheDir(c, "covers");
+        File f = new File(dir, key(s) + ".jpg");
+        try (FileOutputStream out = new FileOutputStream(f)) {
+            out.write(data);
+        } catch (Exception e) {
+            Api.log("save cover failed: " + e.getMessage());
+        }
+    }
+
+    private static File cacheDir(Context c, String name) {
+        File dir = new File(c.getFilesDir(), name);
+        if (!dir.exists()) dir.mkdirs();
+        return dir;
+    }
+
+    private static String key(Song s) {
+        String raw = s == null ? "" : s.id;
+        if (raw.startsWith("local:")) raw = raw.substring(6);
+        String safe = raw.replaceAll("[^A-Za-z0-9_\\-]", "_");
+        return safe.isEmpty() ? "unknown" : safe;
     }
 
     private static boolean isOurDir(String rel) {
