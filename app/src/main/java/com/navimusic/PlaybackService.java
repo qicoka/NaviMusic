@@ -833,28 +833,66 @@ public class PlaybackService extends Service {
     }
 
     private void maybeSaveLocal(Song s) {
-        if (!Prefs.autoSave(this) || s == null || s.id.isEmpty() || s.isLocal()) return;
+        if (!Prefs.autoSave(this) || s == null || s.id.isEmpty() || s.id.startsWith("local:")) return;
         if (Prefs.wifiOnly(this) && !isWifi()) return;
         final String name = s.safeFileName();
-        if (Prefs.hasLocal(this, name)) return;
         io.execute(() -> {
-            String url = streamUrl(s);
-            try (Response resp = Api.clientForSave(this).newCall(new Request.Builder().url(url).build()).execute()) {
-                ResponseBody body = resp.body();
-                if (!resp.isSuccessful() || body == null) return;
-                long len = body.contentLength();
-                if (len > 0 && len < 1024) return;
-                if (Build.VERSION.SDK_INT >= 29) {
-                    saveMediaStore(name, body);
-                } else {
-                    savePublicFile(name, body);
+            final boolean hasMp3 = Prefs.hasLocal(this, name) || s.isLocal();
+            final boolean hasLyrics = !LocalMusic.readLyrics(this, s).isEmpty();
+            final boolean hasCover = LocalMusic.readCover(this, s) != null;
+            if (hasMp3 && hasLyrics && hasCover) return;
+            if (!hasMp3) {
+                String url = streamUrl(s);
+                try (Response resp = Api.clientForSave(this).newCall(new Request.Builder().url(url).build()).execute()) {
+                    ResponseBody body = resp.body();
+                    if (!resp.isSuccessful() || body == null) return;
+                    long len = body.contentLength();
+                    if (len > 0 && len < 1024) return;
+                    if (Build.VERSION.SDK_INT >= 29) {
+                        saveMediaStore(name, body);
+                    } else {
+                        savePublicFile(name, body);
+                    }
+                    Prefs.markLocal(this, name);
+                    loadLocalSongs();
+                } catch (Exception e) {
+                    Api.log("save local failed: " + e.getMessage());
+                    return;
                 }
-                Prefs.markLocal(this, name);
-                loadLocalSongs();
-            } catch (Exception e) {
-                Api.log("save local failed: " + e.getMessage());
             }
+            saveLocalExtras(s, !hasLyrics, !hasCover);
         });
+    }
+
+    /** 保存 MP3 时一并落盘歌词与封面，供离线播放直接读取。 */
+    private void saveLocalExtras(Song s, boolean lyrics, boolean cover) {
+        if (lyrics) {
+            try {
+                JSONObject o = Api.getJson(this, "car/lyric", params("id", s.id));
+                String text = Api.string(o, "lrc.lyric");
+                if (text.isEmpty()) text = Api.string(o, "yrc.lyric");
+                LocalMusic.saveLyrics(this, s, text);
+            } catch (Exception e) {
+                Api.log("save local lyrics failed: " + e.getMessage());
+            }
+        }
+        if (cover) {
+            try {
+                String url = Api.url(this, "car/cover?id=" + s.id);
+                String token = Prefs.token(this);
+                if (!token.isEmpty()) url += "&token=" + Uri.encode(token);
+                try (Response resp = Api.clientForSave(this).newCall(
+                        new Request.Builder().url(url).build()).execute()) {
+                    String ct = resp.header("Content-Type", "");
+                    if (resp.isSuccessful() && ct != null && ct.startsWith("image/")
+                            && resp.body() != null) {
+                        LocalMusic.saveCover(this, s, resp.body().bytes());
+                    }
+                }
+            } catch (Exception e) {
+                Api.log("save local cover failed: " + e.getMessage());
+            }
+        }
     }
 
     private void saveMediaStore(String name, ResponseBody body) throws Exception {
