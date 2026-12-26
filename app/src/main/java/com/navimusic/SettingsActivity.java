@@ -87,7 +87,7 @@ public class SettingsActivity extends android.app.Activity {
             @Override public void onItemSelected(android.widget.AdapterView<?> parent, android.view.View view, int pos, long id) {
                 Prefs.eqPreset(SettingsActivity.this, EqPresets.NAMES[pos]);
                 startService(new Intent(SettingsActivity.this, PlaybackService.class).setAction("eq_changed"));
-                statusText.setText("EQ 已自动保存并生效");
+                statusText.setText("设置已自动保存");
             }
             @Override public void onNothingSelected(android.widget.AdapterView<?> parent) {}
         });

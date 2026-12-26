@@ -401,8 +401,8 @@ public class PlaybackService extends Service {
         if (!localInterleave || clean.isEmpty()) return clean;
         List<Song> locals = localSongs;
         if (locals.isEmpty()) {
-            locals = LocalMusic.load(this);
-            localSongs = locals;
+            loadLocalSongs();
+            locals = localSongs;
         }
         if (locals.isEmpty()) {
             Api.log("local interleave enabled but no local songs found");
@@ -437,8 +437,8 @@ public class PlaybackService extends Service {
         if (serverFailStreak <= SERVER_FAIL_INTERLEAVE || localInterleave) return;
         List<Song> locals = localSongs;
         if (locals.isEmpty()) {
-            locals = LocalMusic.load(this);
-            localSongs = locals;
+            loadLocalSongs();
+            locals = localSongs;
         }
         if (locals.isEmpty()) {
             Api.log("server failed " + serverFailStreak + " times, no local songs");
@@ -462,6 +462,17 @@ public class PlaybackService extends Service {
         queue = clean;
         index = idx[0];
         Api.log("server recovered, local interleave disabled");
+    }
+
+    /** 返回队列中已有本地音频的首个位置，供服务器断连时立即降级播放。 */
+    private int firstLocalIndex() {
+        Map<String, String> map = localFileMap;
+        for (int i = 0; i < queue.size(); i++) {
+            Song s = queue.get(i);
+            if (s == null) continue;
+            if (s.id.startsWith("local:") || map.containsKey(s.safeFileName())) return i;
+        }
+        return -1;
     }
 
     private void saveState() {
@@ -702,19 +713,29 @@ public class PlaybackService extends Service {
         }
         if (connectionError) {
             onServerConnectionFail();
+            int localIdx = firstLocalIndex();
+            if (localIdx >= 0) {
+                skipStreak = 0;
+                notifyError("服务器连接失败，改播本地已下载音乐");
+                play(localIdx);
+                return;
+            }
+            if (skipStreak >= Math.min(queue.size(), 3)) {
+                notifyError("无法连接服务器，且本地无已下载音乐，已暂停");
+                saveState();
+                return;
+            }
         } else {
             synchronized (badIds) { badIds.add(s.id); }
             markBadOnAgent(s, reason);
-        }
-        if (skipStreak >= queue.size()) {
-            notifyError(connectionError ? "无法连接服务器，已暂停" : "连续多曲播放异常，已暂停，请在 PC Agent 重检");
-            saveState();
-            return;
+            if (skipStreak >= queue.size()) {
+                notifyError("连续多曲播放异常，已暂停，请在 PC Agent 重检");
+                saveState();
+                return;
+            }
         }
         skipStreak++;
-        notifyError(connectionError
-                ? (localInterleave ? "服务器连接失败，改播本地已下载音乐" : "服务器连接失败，尝试下一曲")
-                : "该曲异常，即将播放下一曲");
+        notifyError(connectionError ? "服务器连接失败，尝试下一曲" : "该曲异常，即将播放下一曲");
         next();
     }
 
@@ -1042,10 +1063,12 @@ public class PlaybackService extends Service {
         } catch (Exception ignored) {}
     }
 
+    /** 本地优先播放时歌曲带 localUri，但网易云数字 ID 仍可用于喜欢接口。 */
     private void checkLiked(Song s) {
-        if (s.isLocal()) return;
+        String serverId = LocalMusic.resolveSongId(this, s);
+        if (serverId.isEmpty()) return;
         try {
-            JSONObject o = Api.getJson(this, "car/isliked", params("id", s.id));
+            JSONObject o = Api.getJson(this, "car/isliked", params("id", serverId));
             final boolean foundFinal = o.optBoolean("liked", false);
             main.post(() -> {
                 if (current() != null && s.id.equals(current().id)) {
@@ -1058,7 +1081,12 @@ public class PlaybackService extends Service {
 
     public void toggleLike() {
         final Song s = current();
-        if (s == null || s.id.isEmpty() || s.isLocal()) {
+        if (s == null || s.id.isEmpty()) {
+            notifyError("当前没有可喜欢的歌曲");
+            return;
+        }
+        final String serverId = LocalMusic.resolveSongId(this, s);
+        if (serverId.isEmpty()) {
             notifyError("当前没有可喜欢的歌曲");
             return;
         }
@@ -1067,7 +1095,7 @@ public class PlaybackService extends Service {
         notifyLike();
         io.execute(() -> {
             try {
-                Map<String, String> p = params("id", s.id);
+                Map<String, String> p = params("id", serverId);
                 p.put("like", String.valueOf(target));
                 JSONObject o = Api.getJson(this, "car/like", p);
                 if (o.optInt("code", -1) != 200) {
