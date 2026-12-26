@@ -98,42 +98,38 @@
             android:layout_marginTop="4dp"
             android:background="#18222E" />
 
+        <!-- 歌词区铺满顶栏与底部控件之间的可用高度，7 行按权重等分，当前行居中 -->
         <LinearLayout
             android:id="@+id/lyricBox"
             android:layout_width="match_parent"
-            android:layout_height="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1"
+            android:gravity="center_vertical"
             android:orientation="vertical"
-            android:paddingTop="12dp">
+            android:paddingTop="4dp"
+            android:paddingBottom="4dp">
 
             <TextView
-                android:id="@+id/lyricPrev"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:ellipsize="end"
-                android:maxLines="1"
-                android:textColor="@color/text_dim"
-                android:textSize="18sp" />
-
+                android:id="@+id/lyricLine0"
+                style="@style/LyricLine" />
             <TextView
-                android:id="@+id/lyricCurrent"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="10dp"
-                android:layout_marginBottom="10dp"
-                android:ellipsize="end"
-                android:maxLines="1"
-                android:textColor="@color/amber"
-                android:textSize="24sp"
-                android:textStyle="bold" />
-
+                android:id="@+id/lyricLine1"
+                style="@style/LyricLine" />
             <TextView
-                android:id="@+id/lyricNext"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:ellipsize="end"
-                android:maxLines="1"
-                android:textColor="@color/text_dim"
-                android:textSize="18sp" />
+                android:id="@+id/lyricLine2"
+                style="@style/LyricLine" />
+            <TextView
+                android:id="@+id/lyricLine3"
+                style="@style/LyricLine" />
+            <TextView
+                android:id="@+id/lyricLine4"
+                style="@style/LyricLine" />
+            <TextView
+                android:id="@+id/lyricLine5"
+                style="@style/LyricLine" />
+            <TextView
+                android:id="@+id/lyricLine6"
+                style="@style/LyricLine" />
         </LinearLayout>
     </LinearLayout>
 

@@ -8,6 +8,7 @@ import android.content.ServiceConnection;
 import android.content.pm.PackageManager;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
+import android.graphics.Typeface;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
@@ -51,9 +52,8 @@ public class MainActivity extends android.app.Activity {
 
     private TextView songTitle;
     private TextView songArtist;
-    private TextView lyricPrev;
-    private TextView lyricCurrent;
-    private TextView lyricNext;
+    private TextView[] lyricLines;
+    private View content;
     private ImageButton searchBtn;
     private ImageButton likeBtn;
     private ImageButton settingsBtn;
@@ -140,9 +140,13 @@ public class MainActivity extends android.app.Activity {
         coverScrim = findViewById(R.id.coverScrim);
         songTitle = findViewById(R.id.songTitle);
         songArtist = findViewById(R.id.songArtist);
-        lyricPrev = findViewById(R.id.lyricPrev);
-        lyricCurrent = findViewById(R.id.lyricCurrent);
-        lyricNext = findViewById(R.id.lyricNext);
+        content = findViewById(R.id.content);
+        lyricLines = new TextView[]{
+                findViewById(R.id.lyricLine0), findViewById(R.id.lyricLine1),
+                findViewById(R.id.lyricLine2), findViewById(R.id.lyricLine3),
+                findViewById(R.id.lyricLine4), findViewById(R.id.lyricLine5),
+                findViewById(R.id.lyricLine6)
+        };
         searchBtn = findViewById(R.id.searchBtn);
         likeBtn = findViewById(R.id.likeBtn);
         settingsBtn = findViewById(R.id.settingsBtn);
@@ -391,20 +395,20 @@ public class MainActivity extends android.app.Activity {
         }
     }
 
+    /** 按窗口高度/宽度自适应歌词行数、字号与底部控件安全区，覆盖竖屏、横屏与 30% 分屏。 */
     private void applyDynamicLayout(int heightPx) {
         float hDp = heightPx / getResources().getDisplayMetrics().density;
         boolean compact = hDp < 320;
         songTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, compact ? 20 : 26);
         songArtist.setTextSize(TypedValue.COMPLEX_UNIT_SP, compact ? 12 : 14);
-        lyricCurrent.setTextSize(TypedValue.COMPLEX_UNIT_SP, compact ? 21 : 24);
-        lyricPrev.setVisibility(compact ? View.GONE : View.VISIBLE);
-        lyricNext.setVisibility(compact ? View.GONE : View.VISIBLE);
 
         float wDp = root.getWidth() / getResources().getDisplayMetrics().density;
         boolean narrow = wDp < 420;
+        boolean landscape = wDp > hDp;
         boolean smallScreen = compact || narrow;
         int side = dp(smallScreen ? 52 : 68);
-        int play = dp(compact ? 72 : (narrow ? 76 : 88));
+        int playDp = compact ? 72 : (narrow ? 76 : 88);
+        int play = dp(playDp);
         int margin = dp(smallScreen ? 8 : 14);
         int small = dp(smallScreen ? 40 : 52);
         int edgeMargin = dp(smallScreen ? 10 : 16);
@@ -431,6 +435,28 @@ public class MainActivity extends android.app.Activity {
         setSquare(searchBtn, dp(compact ? 38 : 44));
         setSquare(likeBtn, dp(compact ? 42 : 48));
         setSquare(settingsBtn, dp(compact ? 46 : 56));
+        // 底部控制浮层高度约为 playWrap + 10dp，歌词区留出安全边距，避免任何尺寸下重叠
+        content.setPadding(dp(16), dp(10), dp(16), play + dp(26));
+        applyLyricStyles(compact, landscape || narrow);
+    }
+
+    /** 竖屏 7 行、横屏/窄屏 5 行、30% 分屏仅当前行，第 3 行始终为当前歌词。 */
+    private void applyLyricStyles(boolean compact, boolean wideShort) {
+        int radius = compact ? 0 : (wideShort ? 2 : 3);
+        float mainSp = compact ? 22 : (wideShort ? 24 : 28);
+        for (int i = 0; i < lyricLines.length; i++) {
+            TextView v = lyricLines[i];
+            int off = Math.abs(i - 3);
+            boolean show = off <= radius;
+            v.setVisibility(show ? View.VISIBLE : View.GONE);
+            if (!show) continue;
+            float sp = off == 0 ? mainSp : Math.max(14, mainSp - off * (compact ? 3 : 4));
+            int color = off == 0 ? 0xFFFFC24A
+                    : (off == 1 ? 0xFFE4ECF6 : (off == 2 ? 0xFFB8C6D8 : 0xFF8FA2B9));
+            v.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp);
+            v.setTextColor(color);
+            v.setTypeface(null, off == 0 ? Typeface.BOLD : Typeface.NORMAL);
+        }
     }
 
     private void setSquare(View v, int size) {
@@ -455,17 +481,14 @@ public class MainActivity extends android.app.Activity {
     };
 
     private void renderLyrics(Lyrics l) {
-        if (l == null || l.size() == 0) {
-            lyricPrev.setText("");
-            lyricCurrent.setText("");
-            lyricNext.setText("");
-            return;
-        }
         int pos = service == null ? 0 : service.positionMs();
-        int idx = Math.max(0, l.indexAt(pos));
-        lyricPrev.setText(idx > 0 ? l.at(idx - 1) : "");
-        lyricCurrent.setText(l.at(idx));
-        lyricNext.setText(idx + 1 < l.size() ? l.at(idx + 1) : "");
+        int idx = (l == null || l.size() == 0) ? -1 : Math.max(0, l.indexAt(pos));
+        for (int i = 0; i < lyricLines.length; i++) {
+            TextView v = lyricLines[i];
+            if (v.getVisibility() != View.VISIBLE) continue;
+            int target = idx < 0 ? -1 : idx + (i - 3);
+            v.setText(target >= 0 && target < l.size() ? l.at(target) : "");
+        }
     }
 
     private void requestPermissions() {
