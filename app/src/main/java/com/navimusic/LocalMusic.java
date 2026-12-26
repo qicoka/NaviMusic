@@ -122,6 +122,32 @@ public final class LocalMusic {
         }
     }
 
+    /** 头尾裁剪元数据（毫秒）：{startMs, endMs}，不存在返回 null。 */
+    public static int[] readTrim(Context c, Song s) {
+        File f = new File(cacheDir(c, "trim"), key(s) + ".txt");
+        try {
+            String[] p = new String(Files.readAllBytes(f.toPath()), StandardCharsets.UTF_8)
+                    .trim().split(",");
+            if (p.length == 2) {
+                int a = Integer.parseInt(p[0]);
+                int b = Integer.parseInt(p[1]);
+                if (a >= 0 && b > a) return new int[]{a, b};
+            }
+        } catch (Exception ignored) {}
+        return null;
+    }
+
+    public static void saveTrim(Context c, Song s, int startMs, int endMs) {
+        if (startMs < 0 || endMs <= startMs) return;
+        File dir = cacheDir(c, "trim");
+        File f = new File(dir, key(s) + ".txt");
+        try (FileOutputStream out = new FileOutputStream(f)) {
+            out.write((startMs + "," + endMs).getBytes(StandardCharsets.UTF_8));
+        } catch (Exception e) {
+            Api.log("save trim failed: " + e.getMessage());
+        }
+    }
+
     /** 纯本地歌曲通过 /car/search 反查网易云数字 ID，并缓存映射供离线复用。 */
     public static String resolveSongId(Context c, Song s) {
         if (s == null || s.id.isEmpty()) return "";

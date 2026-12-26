@@ -132,7 +132,7 @@ public class CategoryActivity extends android.app.Activity {
                     likedTracks = likeCountFinal;
                     btnMyLiked.setText("我的喜欢"
                             + (likedTracks > 0 ? "（" + likedTracks + "）" : ""));
-                    btnSubscribed.setText("我收藏的（" + subscribedCount + "）");
+                    btnSubscribed.setText("我收藏的歌单（" + subscribedCount + "）");
                     btnCreated.setText("我创建的歌单（" + createdCount + "）");
                 });
             } catch (Exception e) {

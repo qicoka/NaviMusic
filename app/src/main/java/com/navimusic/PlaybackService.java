@@ -63,6 +63,9 @@ public class PlaybackService extends Service {
     private static final int SERVER_FAIL_INTERLEAVE = 3;
     private static final int SERVER_SONGS_PER_LOCAL = 3;
     private static final int SERVER_RECOVERY_STREAK = 6;
+    // 无缝播放：距曲尾 6 秒开始预载下一首，距有效终点 80ms 时切换，避免自然 EOF 造成缝隙
+    private static final int GAPLESS_PRELOAD_LEAD_MS = 6000;
+    private static final int GAPLESS_CUT_LEAD_MS = 80;
 
     public interface Callback {
         void onSongChanged(Song song);
@@ -78,6 +81,18 @@ public class PlaybackService extends Service {
     private final Handler main = new Handler(Looper.getMainLooper());
 
     private MediaPlayer player;
+    private MediaPlayer nextPlayer;
+    // 当前曲目的有效播放区间（毫秒），trimEndMs <= trimStartMs 表示不做裁剪
+    private int trimStartMs = 0;
+    private int trimEndMs = 0;
+    private Runnable preloadTimer = null;
+    private Runnable endTimer = null;
+    private int nextIndex = -1;
+    private Song nextSong = null;
+    private int nextTrimStartMs = 0;
+    private int nextTrimEndMs = 0;
+    private MediaPlayer.OnCompletionListener completionListener;
+    private MediaPlayer.OnErrorListener errorListener;
     private Equalizer equalizer;
     private MediaSessionCompat session;
     private AudioManager audioManager;
@@ -136,6 +151,27 @@ public class PlaybackService extends Service {
     public void onCreate() {
         super.onCreate();
         audioManager = (AudioManager) getSystemService(AUDIO_SERVICE);
+        completionListener = mp -> {
+            if (mp != player) return;
+            if (Prefs.playMode(this) == Prefs.MODE_SINGLE && ready) {
+                try {
+                    mp.seekTo(Math.max(0, trimStartMs));
+                    mp.start();
+                    playing = true;
+                    updateSession();
+                    notifyPlayState();
+                    return;
+                } catch (Exception ignored) {}
+            }
+            next();
+        };
+        errorListener = (mp, what, extra) -> {
+            if (mp != player) return true;
+            if (what == MEDIA_ERR_ABORTED) return true;
+            handlePlaybackFailure(playGeneration, current(),
+                    "播放异常（" + what + "/" + extra + "）", false);
+            return true;
+        };
         player = new MediaPlayer();
         player.setAudioStreamType(AudioManager.STREAM_MUSIC);
         player.setOnPreparedListener(mp -> {
@@ -159,27 +195,11 @@ public class PlaybackService extends Service {
             Song s = current();
             if (s != null) {
                 maybeSaveLocal(s);
+                scheduleGapless(playGeneration, s);
             }
         });
-        player.setOnCompletionListener(mp -> {
-            if (Prefs.playMode(this) == Prefs.MODE_SINGLE && ready) {
-                try {
-                    mp.seekTo(0);
-                    mp.start();
-                    playing = true;
-                    updateSession();
-                    notifyPlayState();
-                    return;
-                } catch (Exception ignored) {}
-            }
-            next();
-        });
-        player.setOnErrorListener((mp, what, extra) -> {
-            if (what == MEDIA_ERR_ABORTED) return true;
-            handlePlaybackFailure(playGeneration, current(),
-                    "播放异常（" + what + "/" + extra + "）", false);
-            return true;
-        });
+        player.setOnCompletionListener(completionListener);
+        player.setOnErrorListener(errorListener);
 
         session = new MediaSessionCompat(this, "NaviMusic");
         session.setFlags(MediaSessionCompat.FLAG_HANDLES_MEDIA_BUTTONS
@@ -239,6 +259,10 @@ public class PlaybackService extends Service {
         if (intent != null) {
             if ("eq_changed".equals(intent.getAction())) applyEq();
             if ("sleep_changed".equals(intent.getAction())) sleepDeadline = Prefs.sleepDeadline(this);
+            if ("gapless_changed".equals(intent.getAction())) {
+                if (Prefs.gapless(this)) scheduleGapless(playGeneration, current());
+                else cancelGapless();
+            }
         }
         return START_STICKY;
     }
@@ -308,10 +332,11 @@ public class PlaybackService extends Service {
         return lyrics;
     }
 
+    /** 进度与时长相对裁剪后的有效区间，保证歌词时间轴与 UI 对齐。 */
     public int positionMs() {
         if (!ready || player == null) return 0;
         try {
-            return player.getCurrentPosition();
+            return Math.max(0, player.getCurrentPosition() - trimStartMs);
         } catch (Exception e) {
             return 0;
         }
@@ -319,8 +344,9 @@ public class PlaybackService extends Service {
 
     public int durationMs() {
         if (!ready || player == null) return 0;
+        if (trimEndMs > trimStartMs) return trimEndMs - trimStartMs;
         try {
-            return player.getDuration();
+            return Math.max(0, player.getDuration() - trimStartMs);
         } catch (Exception e) {
             return 0;
         }
@@ -522,6 +548,7 @@ public class PlaybackService extends Service {
     }
 
     public void pause() {
+        cancelGapless();
         cancelWatchdog();
         try {
             if (player.isPlaying()) player.pause();
@@ -614,11 +641,21 @@ public class PlaybackService extends Service {
         saveState();
         ready = false;
         playing = false;
+        cancelGapless();
+        trimStartMs = 0;
+        trimEndMs = 0;
         try { player.reset(); } catch (Exception ignored) {}
         updateSession();
         notifyPlayState();
         final String url = streamUrl(s);
         io.execute(() -> {
+            int[] trim = trimFor(s, url);
+            main.post(() -> {
+                if (gen == playGeneration) {
+                    trimStartMs = trim[0];
+                    trimEndMs = trim[1];
+                }
+            });
             loadLyrics(s);
             checkLiked(s);
             precheckAndPlay(gen, s, url, seekMs);
@@ -634,6 +671,7 @@ public class PlaybackService extends Service {
                                        final String reason, final boolean authError,
                                        final boolean connectionError) {
         if (gen != playGeneration) return;
+        cancelGapless();
         cancelWatchdog();
         ready = false;
         playing = false;
@@ -687,6 +725,7 @@ public class PlaybackService extends Service {
             if (gen != playGeneration) return;
             Song cur = current();
             if (cur == null || !s.id.equals(cur.id)) return;
+            cancelGapless();
             try { player.reset(); } catch (Exception ignored) {}
             handlePlaybackFailure(gen, s, (timeoutMs / 1000) + " 秒无响应", false, !s.isLocal());
         };
@@ -742,7 +781,8 @@ public class PlaybackService extends Service {
 
     private void startPlayback(final int gen, final Song s, String url, int seekMs) {
         ready = false;
-        pendingSeek = Math.max(0, seekMs);
+        // seekMs 为相对裁剪起点的位置，叠加 trimStartMs 后直接跳过头部的静音/淡入
+        pendingSeek = Math.max(0, trimStartMs) + Math.max(0, seekMs);
         try {
             player.reset();
             if (s.isLocal()) {
@@ -757,6 +797,220 @@ public class PlaybackService extends Service {
                     + url + " · " + e.getMessage());
             handlePlaybackFailure(gen, s, "无法连接音频源: " + e.getMessage(), false, !s.isLocal());
         }
+    }
+
+    /** 读取缓存的 trim 元数据；本地已有音频但尚未扫描时在后台解码并缓存。服务器流未落盘时不裁剪。 */
+    private int[] trimFor(Song s, String url) {
+        if (!Prefs.gapless(this) || s == null) return new int[]{0, 0};
+        int[] cached = LocalMusic.readTrim(this, s);
+        if (cached != null) return cached;
+        String localUri = s.isLocal() ? s.localUri : localFileMap.get(s.safeFileName());
+        if (localUri == null) return new int[]{0, 0};
+        int[] scanned = TrimScanner.scan(this, localUri);
+        if (scanned != null && scanned[1] > scanned[0]) {
+            LocalMusic.saveTrim(this, s, scanned[0], scanned[1]);
+            return scanned;
+        }
+        return new int[]{0, 0};
+    }
+
+    private void cancelTimersOnly() {
+        if (preloadTimer != null) {
+            main.removeCallbacks(preloadTimer);
+            preloadTimer = null;
+        }
+        if (endTimer != null) {
+            main.removeCallbacks(endTimer);
+            endTimer = null;
+        }
+    }
+
+    private void releaseNextPlayerOnly() {
+        MediaPlayer np = nextPlayer;
+        nextPlayer = null;
+        nextSong = null;
+        nextIndex = -1;
+        nextTrimStartMs = 0;
+        nextTrimEndMs = 0;
+        if (np != null) {
+            try { np.setOnPreparedListener(null); np.setOnCompletionListener(null); np.setOnErrorListener(null); } catch (Exception ignored) {}
+            try { np.release(); } catch (Exception ignored) {}
+        }
+    }
+
+    private void cancelGapless() {
+        cancelTimersOnly();
+        releaseNextPlayerOnly();
+    }
+
+    /** 按有效终点安排「预载下一首」和「切歌」两个定时任务。 */
+    private void scheduleGapless(int gen, Song s) {
+        cancelTimersOnly();
+        if (!Prefs.gapless(this) || !playing || player == null || s == null) return;
+        if (Prefs.playMode(this) == Prefs.MODE_SINGLE) return;
+        int pos;
+        int end;
+        try {
+            pos = player.getCurrentPosition();
+            end = trimEndMs > trimStartMs ? trimEndMs : player.getDuration();
+        } catch (Exception e) {
+            return;
+        }
+        if (end <= 0) return;
+        long remain = Math.max(0, end - pos - GAPLESS_CUT_LEAD_MS);
+        long preloadDelay = Math.max(0, remain - GAPLESS_PRELOAD_LEAD_MS);
+        preloadTimer = () -> {
+            preloadTimer = null;
+            preloadNext(gen);
+        };
+        main.postDelayed(preloadTimer, preloadDelay);
+        endTimer = () -> {
+            endTimer = null;
+            promoteNext(gen);
+        };
+        main.postDelayed(endTimer, remain);
+    }
+
+    /** 选下一首可播歌曲并在后台解析其 trim 元数据，随后用第二个 MediaPlayer 预载。 */
+    private void preloadNext(int gen) {
+        if (gen != playGeneration || !playing || player == null) return;
+        int n = queue.size();
+        if (n <= 1) return;
+        int start;
+        if (Prefs.playMode(this) == Prefs.MODE_SHUFFLE && !localInterleave) {
+            start = (int) (Math.random() * n);
+            if (start == index) start = (start + 1 + (int) (Math.random() * (n - 1))) % n;
+        } else {
+            start = (index + 1) % n;
+        }
+        int target = -1;
+        for (int k = 0; k < n; k++) {
+            int i = (start + k) % n;
+            if (i == index) continue;
+            Song cand = queue.get(i);
+            if (cand == null || cand.id.isEmpty()) continue;
+            synchronized (badIds) {
+                if (!badIds.contains(cand.id)) { target = i; break; }
+            }
+        }
+        if (target < 0) return;
+        final int idx = target;
+        final Song raw = queue.get(idx);
+        final Song s = withLocalUri(raw);
+        final String url = streamUrl(s);
+        io.execute(() -> {
+            final int[] trim = trimFor(s, url);
+            main.post(() -> {
+                if (gen == playGeneration && playing && player != null) {
+                    prepareNextPlayer(gen, idx, s, url, trim);
+                }
+            });
+        });
+    }
+
+    private Song withLocalUri(Song s) {
+        if (s == null || s.isLocal()) return s;
+        String localUri = localFileMap.get(s.safeFileName());
+        return localUri == null ? s : new Song(s.id, s.name, s.artist, localUri);
+    }
+
+    /** 第二个 MediaPlayer 与当前播放器共享 AudioSession，使 EQ 与系统无缝切换同时生效。 */
+    private void prepareNextPlayer(int gen, int idx, Song s, String url, int[] trim) {
+        releaseNextPlayerOnly();
+        MediaPlayer np = new MediaPlayer();
+        np.setAudioStreamType(AudioManager.STREAM_MUSIC);
+        try {
+            int sid = player.getAudioSessionId();
+            if (sid > 0) np.setAudioSessionId(sid);
+        } catch (Exception ignored) {}
+        np.setOnPreparedListener(mp -> {
+            if (gen != playGeneration || nextPlayer != mp) {
+                try { mp.release(); } catch (Exception ignored) {}
+                return;
+            }
+            try { if (trim[0] > 0) mp.seekTo(trim[0]); } catch (Exception ignored) {}
+            try { player.setNextMediaPlayer(mp); } catch (Exception ignored) {}
+            Api.log("gapless preloaded: " + s.name);
+        });
+        np.setOnCompletionListener(completionListener);
+        np.setOnErrorListener((mp, what, extra) -> {
+            if (mp == nextPlayer && mp.isPlaying()) {
+                handlePlaybackFailure(gen, s, "播放异常（" + what + "/" + extra + "）", false);
+            } else {
+                Api.log("gapless preload error: " + s.name + " " + what + "/" + extra);
+                if (mp == nextPlayer) releaseNextPlayerOnly();
+            }
+            return true;
+        });
+        try {
+            if (s.isLocal()) np.setDataSource(this, Uri.parse(url));
+            else np.setDataSource(url);
+            nextPlayer = np;
+            nextSong = s;
+            nextIndex = idx;
+            nextTrimStartMs = trim[0];
+            nextTrimEndMs = trim[1];
+            np.prepareAsync();
+        } catch (Exception e) {
+            Api.log("gapless preload failed: " + e.getMessage());
+            try { np.release(); } catch (Exception ignored) {}
+        }
+    }
+
+    /** 到达裁剪终点：把已预载的播放器提升为主播放器；若预载失败则回退常规切歌。 */
+    private void promoteNext(int gen) {
+        if (gen != playGeneration) return;
+        MediaPlayer np = nextPlayer;
+        Song s = nextSong;
+        if (np == null || s == null) {
+            cancelGapless();
+            next();
+            return;
+        }
+        cancelTimersOnly();
+        MediaPlayer old = player;
+        old.setOnPreparedListener(null);
+        old.setOnCompletionListener(null);
+        old.setOnErrorListener(null);
+        try { old.setNextMediaPlayer(null); } catch (Exception ignored) {}
+        try { old.release(); } catch (Exception ignored) {}
+
+        player = np;
+        nextPlayer = null;
+        nextSong = null;
+        index = nextIndex;
+        trimStartMs = nextTrimStartMs;
+        trimEndMs = nextTrimEndMs;
+        nextIndex = -1;
+        nextTrimStartMs = 0;
+        nextTrimEndMs = 0;
+        ready = true;
+        skipStreak = 0;
+        cancelWatchdog();
+        if (badIds.remove(s.id)) unmarkBadOnAgent(s);
+        if (!np.isPlaying()) {
+            try {
+                np.start();
+            } catch (Exception e) {
+                handlePlaybackFailure(gen, s, "无缝切换失败: " + e.getMessage(), false, !s.isLocal());
+                return;
+            }
+        }
+        playing = true;
+        liked = false;
+        lyrics = Lyrics.empty();
+        notifySongChanged(s);
+        notifyLyrics();
+        notifyLike();
+        saveState();
+        updateSession();
+        notifyPlayState();
+        io.execute(() -> {
+            loadLyrics(s);
+            checkLiked(s);
+            maybeSaveLocal(s);
+        });
+        scheduleGapless(gen, s);
     }
 
     private void loadLyrics(Song s) {
@@ -1053,13 +1307,6 @@ public class PlaybackService extends Service {
         return m;
     }
 
-    private static Map<String, String> pageParams(int page, int size) {
-        Map<String, String> m = new HashMap<>();
-        m.put("page", String.valueOf(page));
-        m.put("size", String.valueOf(size));
-        return m;
-    }
-
     private void notifySongChanged(Song s) {
         main.post(() -> { for (Callback cb : callbacks) cb.onSongChanged(s); });
     }
@@ -1083,6 +1330,7 @@ public class PlaybackService extends Service {
     @Override
     public void onDestroy() {
         super.onDestroy();
+        cancelGapless();
         cancelWatchdog();
         main.removeCallbacks(stateSaver);
         main.removeCallbacks(sleepChecker);

@@ -1,4 +1,4 @@
-# NaviMusic 1.17
+# NaviMusic 1.18
 
 车载极简音乐播放器，面向 Android 7.0（minSdk 24）及以上，配合手机支架与地图分屏使用。应用显示名与包名统一为 `NaviMusic` / `com.navimusic`，本地 PC 服务、缓存目录与数据库均以 `NaviMusic` 命名。
 
@@ -6,10 +6,11 @@ NaviMusic 由两部分组成：手机端 APK 只保存访问 Token、播放状�
 
 ## 版本与提交规则
 
-当前版本 `1.17`（`versionCode 18`）。此后每次代码修改，`versionName` 递增 `0.01`（如 `1.18`、`1.19`），`versionCode` 加 1，更新 APK 文件名 `NaviMusic-<版本>.apk`，然后提交并推送 GitHub，并在 Releases 发布对应 APK 附件，提交信息写明变更点。README 的版本记录同步更新。
+当前版本 `1.18`（`versionCode 19`）。此后每次代码修改，`versionName` 递增 `0.01`（如 `1.19`、`1.20`），`versionCode` 加 1，更新 APK 文件名 `NaviMusic-<版本>.apk`，然后提交并推送 GitHub，并在 Releases 发布对应 APK 附件，提交信息写明变更点。README 的版本记录同步更新。
 
 | 版本 | 说明 |
 |---|---|
+| 1.18 | 新增「无缝播放」设置开关：扫描并缓存本地 MP3 头尾静音/淡出位置（`files/trim`），播放时跳过空白段，距曲尾 6 秒用第二个 MediaPlayer 预载下一首并共享 AudioSession / `setNextMediaPlayer()`，到达有效终点平滑切换；设置页按「服务器连接 / 歌单 / 播放与音效 / 本地保存 / 定时停止」分组加框并加小标题；歌单页「我收藏的」改为「我收藏的歌单」 |
 | 1.17 | 改进「[本地]」歌曲数字 ID 反查：歌名/歌手归一化（忽略大小写、结尾句点、空格）比对，并增加「歌手 + 歌名」兜底搜索，修复 `C.H.A.Y` 与 `C.H.A.Y.` 等差异导致歌词封面无法保存 |
 | 1.16 | 修复「[本地]」穿插歌曲无歌词/封面：纯本地歌曲按歌名与歌手经 `/car/search` 反查网易云数字 ID 并缓存映射，联网时自动补存歌词与封面到本地；离线仍直接读本地缓存 |
 | 1.15 | 保存 MP3 时同步把歌词与封面落盘到手机（`files/lyrics`、`files/covers`），并为已有 MP3 自动补齐缺失的歌词/封面；后台播放也能完成保存 |
@@ -39,7 +40,7 @@ NaviMusic 由两部分组成：手机端 APK 只保存访问 Token、播放状�
 
 | 文件 | 作用 |
 |---|---|
-| `NaviMusic-1.17.apk` | 手机端安装包（版本 1.17，亦发布在 GitHub Releases） |
+| `NaviMusic-1.18.apk` | 手机端安装包（版本 1.18，亦发布在 GitHub Releases） |
 | `app/` | Android 工程源码（Java、布局、矢量图标、Manifest） |
 | `NaviMusic_agent.py` | PC 端常驻 Agent，监听 `*:30488`，提供 `/car/*`、30 天流量 GUI、不可播放列表与重检 |
 | `NaviMusic_config.json` | Agent 本地配置（Token、Cookie、上游端口、音质、缓存目录；含登录态，已加入 `.gitignore`） |
@@ -79,7 +80,7 @@ GUI 包含近 30 天每日流量图（API 与音频分开统计）、近 30 天�
 
 ### 4. 手机安装与设置
 
-从 GitHub Releases 下载 `NaviMusic-1.17.apk`（或使用本仓库同名文件）安装，包名 `com.navimusic`。首次安装若提示 `INSTALL_FAILED_USER_RESTRICTED`，在小米手机「设置 → 开发者选项 → USB 安装（通过 USB 安装应用）」开启并在弹窗点允许；其他品牌需允许「安装未知应用」。
+从 GitHub Releases 下载 `NaviMusic-1.18.apk`（或使用本仓库同名文件）安装，包名 `com.navimusic`。首次安装若提示 `INSTALL_FAILED_USER_RESTRICTED`，在小米手机「设置 → 开发者选项 → USB 安装（通过 USB 安装应用）」开启并在弹窗点允许；其他品牌需允许「安装未知应用」。
 
 打开 NaviMusic → 右上角齿轮进入设置：
 
@@ -88,6 +89,7 @@ GUI 包含近 30 天每日流量图（API 与音频分开统计）、近 30 天�
 - 点「测试连接」，显示「已连通 · 上游端口 30489 · 桌面端已登录」即为成功
 - EQ：9 组预设（默认「手机外放 · 清晰（推荐）」，另有车载路噪补偿、人声清晰、流行、摇滚、电子、柔和夜间、关闭），按设备实际 Equalizer 频段自动映射
 - 「定时停止播放」：开关 + 1–180 分钟滑动条，开启后按绝对时间倒计时，到时自动暂停并提示「定时停止：已暂停播放」；重启 App 后定时仍有效
+- 「无缝播放（跳过头尾空白并预载下一首）」：开启后首次播放本地 MP3 时扫描头尾静音并缓存到 `files/trim`，切歌提前预载下一首；关闭即恢复原播放方式
 - 「播放后保存到本地」「仅 Wi-Fi 下载」等修改后即自动保存，无需再点保存按钮
 
 要让 AI 协助部署时，可直接说：「按仓库 README 帮我部署 NaviMusic，我手机是 <型号/Android 版本>，电脑 IP 是 <IP>，域名是 <域名>，帮我检查 Agent、端口转发、APK 设置与连接测试。」
@@ -103,6 +105,8 @@ GUI 包含近 30 天每日流量图（API 与音频分开统计）、近 30 天�
 播放时按歌词时间轴显示 LRC/YRC 逐行歌词；点击心形图标通过 `/car/like` 标记或取消喜欢；`car/isliked` 从 `/likelist` 精确判断喜欢状态。播放队列、曲目索引与进度持久化到 SharedPreferences，打开 App 自动恢复上次播放状态。
 
 本地优先播放：切歌时先按 `歌手-歌曲.mp3` 在手机 `Music/NaviMusic/` 查找已下载音频，命中即直接播放；歌词先读 `files/lyrics/<id>.lrc`、封面先读 `files/covers/<id>.jpg`，未命中才请求 PC Agent 并写入本地缓存。保存 MP3 时一并保存歌词与封面（已有 MP3 缺哪项补哪项），后台播放同样生效；连续连接失败超过 3 次后仍按「1 首本地 + 3 首服务器」穿插播放。
+
+无缝播放（设置中可开关，默认开启）：本地 MP3 首次播放时用 `MediaExtractor` + `MediaCodec` 解码头尾各最多 8 秒的 PCM，以 20ms 窗口 RMS 找出静音/淡出边界并缓存到 `files/trim/<key>.txt`（`startMs,endMs`）；播放时 `seekTo(startMs)` 跳过头部空白，UI 进度与歌词时间轴按有效区间计算。距有效终点 6 秒时第二个 MediaPlayer 预载下一首（与当前播放器共享 AudioSession 并调用 `setNextMediaPlayer()`），到达 `endMs - 80ms` 平滑切换；单曲循环不预载，预载失败自动回退常规切歌。
 
 播放容错：每首歌 HEAD 预检（检查 `Content-Type` 含 audio），检测到 422 无完整 MP3/VIP/试听或 502 缓存失败时自动记入 PC Agent 不可播放列表并提示「该曲异常，即将播放下一曲」；网络不可达、超时或 5xx 视为「服务器连接失败」，不写入不可播放名单，连续失败超过 3 次后自动读取手机 `Music/NaviMusic/` 下已下载的音乐穿插播放（1 首本地 + 3 首服务器循环，本地歌曲在播放列表中标注 `[本地]`），服务器连续 6 首成功播放后自动恢复正常纯服务器播放；每首歌启动 5 秒 watchdog（本地歌 10 秒），超时同样提示并自动下一曲；忽略切歌产生的 `-38 MEDIA_ERR_ABORTED` 良性中断；启动与切歌时按黑名单直接跳过不可播放歌曲。成功播放后按「歌手-歌曲.mp3」保存到本地（API 29+ 用 MediaStore + RELATIVE_PATH，API 24–28 用公共目录 + MediaScannerConnection），仅 `type=mp3` 且无 `freeTrialInfo` 才保存。
 

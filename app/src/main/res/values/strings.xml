@@ -7,6 +7,7 @@
     <string name="categories_title">歌单</string>
     <string name="auto_save">播放后保存到本地（歌手-歌曲.mp3）</string>
     <string name="wifi_only">仅 Wi-Fi 下载</string>
+    <string name="gapless">无缝播放（跳过头尾空白并预载下一首）</string>
     <string name="prev_page">‹ 上一页</string>
     <string name="next_page">下一页 ›</string>
     <string name="no_lyric">♪</string>

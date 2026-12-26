@@ -65,6 +65,15 @@ public final class Prefs {
         sp(c).edit().putBoolean("wifi_only", v).apply();
     }
 
+    /** 无缝播放开关：预载下一首并跳过头尾静音/淡出。 */
+    public static boolean gapless(Context c) {
+        return sp(c).getBoolean("gapless", true);
+    }
+
+    public static void gapless(Context c, boolean v) {
+        sp(c).edit().putBoolean("gapless", v).apply();
+    }
+
     public static boolean hasLocal(Context c, String key) {
         return sp(c).getBoolean("local_" + safeKey(key), false);
     }
