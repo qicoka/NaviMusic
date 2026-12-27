@@ -1,4 +1,4 @@
-# NaviMusic 1.20
+# NaviMusic 1.21
 
 车载极简音乐播放器，面向 Android 7.0（minSdk 24）及以上，配合手机支架与地图分屏使用。应用显示名与包名统一为 `NaviMusic` / `com.navimusic`，本地 PC 服务、缓存目录与数据库均以 `NaviMusic` 命名。
 
@@ -6,10 +6,11 @@ NaviMusic 由两部分组成：手机端 APK 只保存访问 Token、播放状�
 
 ## 版本与提交规则
 
-当前版本 `1.20`（`versionCode 21`）。此后每次代码修改，`versionName` 递增 `0.01`（如 `1.21`、`1.22`），`versionCode` 加 1，更新 APK 文件名 `NaviMusic-<版本>.apk`，然后提交并推送 GitHub，并在 Releases 发布对应 APK 附件，提交信息写明变更点。README 的版本记录同步更新。
+当前版本 `1.21`（`versionCode 22`）。此后每次代码修改，`versionName` 递增 `0.01`（如 `1.22`、`1.23`），`versionCode` 加 1，更新 APK 文件名 `NaviMusic-<版本>.apk`，然后提交并推送 GitHub，并在 Releases 发布对应 APK 附件，提交信息写明变更点。README 的版本记录同步更新。
 
 | 版本 | 说明 |
 |---|---|
+| 1.21 | 下载 MP3 命名统一改为「歌曲名 - 作者.mp3」（PC 端与手机端一致），清空历史旧命名 MP3；PC 端用 mutagen 补全 ID3 标签（标题、艺术家、专辑、专辑艺术家、曲目号、年份、流派、版权、USLT 歌词、APIC 封面），手机端保存时用 `Mp3Tagger` 写入标题/艺术家/唱片集/歌词/封面，并在 `/car/stream` 增加 `X-NaviMusic-Album` 响应头传递唱片集信息 |
 | 1.20 | 修复本地优先播放时喜欢按钮失效（`checkLiked`/`toggleLike` 改用数字 ID 反查，不再被 `localUri` 标记拦截）；服务器连接失败时立即降级播放队列中已下载本地歌曲，避免逐首扫描至队列长度才提示「无法连接服务器，已暂停」，仅在无本地歌曲时暂停；设置页 EQ 状态文案统一为「设置已自动保存」 |
 | 1.19 | 歌词区铺满顶栏与底部控件之间的可用高度：按权重等分 7 行、当前行居中高亮，竖屏 7 行 / 横屏与窄屏 5 行 / 30% 分屏仅当前行，动态预留底部控件安全区避免重叠；加深封面遮罩中段并加歌词文字阴影提升可读性，未新增整页半透明框 |
 | 1.18 | 新增「无缝播放」设置开关：扫描并缓存本地 MP3 头尾静音/淡出位置（`files/trim`），播放时跳过空白段，距曲尾 6 秒用第二个 MediaPlayer 预载下一首并共享 AudioSession / `setNextMediaPlayer()`，到达有效终点平滑切换；设置页按「服务器连接 / 歌单 / 播放与音效 / 本地保存 / 定时停止」分组加框并加小标题；歌单页「我收藏的」改为「我收藏的歌单」 |
@@ -42,14 +43,14 @@ NaviMusic 由两部分组成：手机端 APK 只保存访问 Token、播放状�
 
 | 文件 | 作用 |
 |---|---|
-| `NaviMusic-1.20.apk` | 手机端安装包（版本 1.20，亦发布在 GitHub Releases） |
+| `NaviMusic-1.21.apk` | 手机端安装包（版本 1.21，亦发布在 GitHub Releases） |
 | `app/` | Android 工程源码（Java、布局、矢量图标、Manifest） |
 | `NaviMusic_agent.py` | PC 端常驻 Agent，监听 `*:30488`，提供 `/car/*`、30 天流量 GUI、不可播放列表与重检 |
 | `NaviMusic_config.json` | Agent 本地配置（Token、Cookie、上游端口、音质、缓存目录；含登录态，已加入 `.gitignore`） |
 | `NaviMusic_traffic.db` | SQLite 近 30 天每日流量统计 |
 | `NaviMusic_cache.json` | 歌单/歌曲元数据与 MP3 缓存索引 |
 | `NaviMusic_unplayable.json` | 不可播放歌曲黑名单（原因、时间、失败次数） |
-| `Music/NaviMusic/` | 缓存的 `歌手-歌曲.mp3` 文件 |
+| `Music/NaviMusic/` | 缓存的 `歌曲名 - 作者.mp3` 文件（含完整 ID3 标签、歌词与封面） |
 | `README.md` | 本部署与维护文档 |
 | `apk_mockup.svg` / `apk_mockup.png` | 界面示意图 |
 | `architecture_flow.svg` / `architecture_flow.png` | 部署结构流程图 |
@@ -82,7 +83,7 @@ GUI 包含近 30 天每日流量图（API 与音频分开统计）、近 30 天�
 
 ### 4. 手机安装与设置
 
-从 GitHub Releases 下载 `NaviMusic-1.20.apk`（或使用本仓库同名文件）安装，包名 `com.navimusic`。首次安装若提示 `INSTALL_FAILED_USER_RESTRICTED`，在小米手机「设置 → 开发者选项 → USB 安装（通过 USB 安装应用）」开启并在弹窗点允许；其他品牌需允许「安装未知应用」。
+从 GitHub Releases 下载 `NaviMusic-1.21.apk`（或使用本仓库同名文件）安装，包名 `com.navimusic`。首次安装若提示 `INSTALL_FAILED_USER_RESTRICTED`，在小米手机「设置 → 开发者选项 → USB 安装（通过 USB 安装应用）」开启并在弹窗点允许；其他品牌需允许「安装未知应用」。
 
 打开 NaviMusic → 右上角齿轮进入设置：
 
@@ -106,11 +107,11 @@ GUI 包含近 30 天每日流量图（API 与音频分开统计）、近 30 天�
 
 播放时按歌词时间轴显示 LRC/YRC 逐行歌词，歌词区铺满顶栏与底部控件之间的可用高度并随窗口自适应行数（竖屏 7 行、横屏/窄屏 5 行、30% 分屏仅当前行，当前行居中高亮），配合封面渐变遮罩与文字阴影保证可读性；点击心形图标通过 `/car/like` 标记或取消喜欢；`car/isliked` 从 `/likelist` 精确判断喜欢状态。播放队列、曲目索引与进度持久化到 SharedPreferences，打开 App 自动恢复上次播放状态。
 
-本地优先播放：切歌时先按 `歌手-歌曲.mp3` 在手机 `Music/NaviMusic/` 查找已下载音频，命中即直接播放；歌词先读 `files/lyrics/<id>.lrc`、封面先读 `files/covers/<id>.jpg`，未命中才请求 PC Agent 并写入本地缓存。保存 MP3 时一并保存歌词与封面（已有 MP3 缺哪项补哪项），后台播放同样生效；连续连接失败超过 3 次后仍按「1 首本地 + 3 首服务器」穿插播放。
+本地优先播放：切歌时先按 `歌曲名 - 作者.mp3` 在手机 `Music/NaviMusic/` 查找已下载音频，命中即直接播放；歌词先读 `files/lyrics/<id>.lrc`、封面先读 `files/covers/<id>.jpg`，未命中才请求 PC Agent 并写入本地缓存。保存 MP3 时一并写入 ID3 标签（标题、艺术家、唱片集、USLT 歌词、APIC 封面）并保存歌词与封面到应用缓存（已有 MP3 缺哪项补哪项），后台播放同样生效；PC 端缓存 MP3 也用 mutagen 写入完整标签与内嵌歌词/封面；连续连接失败超过 3 次后仍按「1 首本地 + 3 首服务器」穿插播放。
 
 无缝播放（设置中可开关，默认开启）：本地 MP3 首次播放时用 `MediaExtractor` + `MediaCodec` 解码头尾各最多 8 秒的 PCM，以 20ms 窗口 RMS 找出静音/淡出边界并缓存到 `files/trim/<key>.txt`（`startMs,endMs`）；播放时 `seekTo(startMs)` 跳过头部空白，UI 进度与歌词时间轴按有效区间计算。距有效终点 6 秒时第二个 MediaPlayer 预载下一首（与当前播放器共享 AudioSession 并调用 `setNextMediaPlayer()`），到达 `endMs - 80ms` 平滑切换；单曲循环不预载，预载失败自动回退常规切歌。
 
-播放容错：每首歌 HEAD 预检（检查 `Content-Type` 含 audio），检测到 422 无完整 MP3/VIP/试听或 502 缓存失败时自动记入 PC Agent 不可播放列表并提示「该曲异常，即将播放下一曲」；网络不可达、超时或 5xx 视为「服务器连接失败」，不写入不可播放名单，命中本地已下载音频时立即改播本地歌曲，连续失败超过 3 次后自动读取手机 `Music/NaviMusic/` 下已下载的音乐穿插播放（1 首本地 + 3 首服务器循环，本地歌曲在播放列表中标注 `[本地]`），仅在本地无已下载音乐且连续失败时才暂停，服务器连续 6 首成功播放后自动恢复正常纯服务器播放；每首歌启动 5 秒 watchdog（本地歌 10 秒），超时同样提示并自动下一曲；忽略切歌产生的 `-38 MEDIA_ERR_ABORTED` 良性中断；启动与切歌时按黑名单直接跳过不可播放歌曲。成功播放后按「歌手-歌曲.mp3」保存到本地（API 29+ 用 MediaStore + RELATIVE_PATH，API 24–28 用公共目录 + MediaScannerConnection），仅 `type=mp3` 且无 `freeTrialInfo` 才保存。
+播放容错：每首歌 HEAD 预检（检查 `Content-Type` 含 audio），检测到 422 无完整 MP3/VIP/试听或 502 缓存失败时自动记入 PC Agent 不可播放列表并提示「该曲异常，即将播放下一曲」；网络不可达、超时或 5xx 视为「服务器连接失败」，不写入不可播放名单，命中本地已下载音频时立即改播本地歌曲，连续失败超过 3 次后自动读取手机 `Music/NaviMusic/` 下已下载的音乐穿插播放（1 首本地 + 3 首服务器循环，本地歌曲在播放列表中标注 `[本地]`），仅在本地无已下载音乐且连续失败时才暂停，服务器连续 6 首成功播放后自动恢复正常纯服务器播放；每首歌启动 5 秒 watchdog（本地歌 10 秒），超时同样提示并自动下一曲；忽略切歌产生的 `-38 MEDIA_ERR_ABORTED` 良性中断；启动与切歌时按黑名单直接跳过不可播放歌曲。成功播放后按「歌曲名 - 作者.mp3」保存到本地（API 29+ 用 MediaStore + RELATIVE_PATH，API 24–28 用公共目录 + MediaScannerConnection），仅 `type=mp3` 且无 `freeTrialInfo` 才保存。
 
 ## 不同手机与车机的注意事项
 

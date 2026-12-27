@@ -362,7 +362,7 @@ def song_filename(meta: dict) -> str:
     elif isinstance(ar, str):
         artist = ar
     name = meta.get("name") or meta.get("title") or name
-    return f"{sanitize_filename(artist)}-{sanitize_filename(name)}.mp3"
+    return f"{sanitize_filename(name)} - {sanitize_filename(artist)}.mp3"
 
 
 def is_mp3_bytes(data: bytes) -> bool:
@@ -537,12 +537,87 @@ def ensure_local_mp3(song_id: str, filename: str, url: str, expected_size: int =
             raise ValueError(f"文件大小异常: {total} / {expected_size}")
         if not is_mp3_bytes(part.read_bytes()[:8192]):
             raise ValueError("返回内容不是 MP3 帧")
+        enrich_mp3_tags(part, song_id, get_song_meta(song_id))
         os.replace(part, target)
         return target
     except Exception:
         if part.exists():
             part.unlink()
         raise
+
+
+def _id3_frame(frame_id: str, body: bytes) -> bytes:
+    return frame_id.encode("ascii") + len(body).to_bytes(4, "big") + b"\x00\x00" + body
+
+
+def _id3_text(frame_id: str, text: str) -> bytes:
+    return _id3_frame(frame_id, b"\x03" + text.encode("utf-8"))  # 0x03 = UTF-8
+
+
+def _strip_id3v2(data: bytes) -> bytes:
+    if len(data) >= 10 and data[:3] == b"ID3":
+        size = ((data[6] & 0x7F) << 21) | ((data[7] & 0x7F) << 14) | ((data[8] & 0x7F) << 7) | (data[9] & 0x7F)
+        footer = 10 if (data[5] & 0x10) else 0
+        return data[10 + size + footer:]
+    return data
+
+
+def enrich_mp3_tags(path: Path, song_id: str, meta: dict) -> None:
+    """补全 MP3 的 ID3v2.3 标签：标题、艺术家、唱片集、曲目/年份，以及内嵌歌词与封面。"""
+    try:
+        raw = path.read_bytes()
+        audio = _strip_id3v2(raw)
+        name = str(meta.get("name") or "未知歌曲")
+        ar = meta.get("ar") or meta.get("artists") or []
+        artists = [a.get("name", "") for a in ar if isinstance(a, dict) and a.get("name")]
+        artist = " / ".join(artists) or str(meta.get("artist") or "未知歌手")
+        album = meta.get("al") or meta.get("album") or {}
+        album_name = str(album.get("name") or "")
+        album_artists = [
+            a.get("name", "") for a in (album.get("ar") or [])
+            if isinstance(a, dict) and a.get("name")
+        ]
+        frames = bytearray()
+        frames += _id3_text("TIT2", name)
+        frames += _id3_text("TPE1", artist)
+        if album_name:
+            frames += _id3_text("TALB", album_name)
+        if album_artists:
+            frames += _id3_text("TPE2", " / ".join(album_artists))
+        if meta.get("no"):
+            frames += _id3_text("TRCK", str(meta["no"]))
+        published = _int(meta.get("publishTime"))
+        if published > 0:
+            frames += _id3_text("TYER", datetime.fromtimestamp(published / 1000).strftime("%Y"))
+        genres = meta.get("tag") or []
+        if isinstance(genres, list) and genres:
+            frames += _id3_text("TCON", " / ".join(str(g) for g in genres[:5]))
+        if meta.get("copyright"):
+            frames += _id3_text("TCOP", str(meta["copyright"]))
+        if meta.get("composers"):
+            frames += _id3_text("TCOM", str(meta["composers"]))
+        lyric = ""
+        try:
+            lyric_data = upstream_json("/lyric/new", {"id": str(song_id)})
+            lrc = ((lyric_data.get("lrc") or {}).get("lyric")) or ""
+            yrc = ((lyric_data.get("yrc") or {}).get("lyric")) or ""
+            lyric = lrc.strip() or yrc.strip()
+        except Exception as exc:
+            print(f"[tag] 歌词获取失败 {song_id}: {exc}")
+        if lyric:
+            frames += _id3_frame("USLT", b"\x03" + b"zho\x00" + lyric.encode("utf-8"))
+        cover = fetch_remote_cover(str(song_id), meta)
+        if cover and len(cover[0]) >= 100:
+            mime = (cover[1] or "image/jpeg").encode("latin1", "replace")
+            frames += _id3_frame("APIC", b"\x03" + mime + b"\x00\x03\x00" + cover[0])
+        size = len(frames)
+        header = b"ID3\x03\x00\x00" + bytes([
+            (size >> 21) & 0x7F, (size >> 14) & 0x7F, (size >> 7) & 0x7F, size & 0x7F
+        ])
+        path.write_bytes(header + bytes(frames) + audio)
+        print(f"[tag] 已补全 ID3: {name} - {artist} (歌词={bool(lyric)}, 封面={bool(cover)})")
+    except Exception as exc:
+        print(f"[tag] 补全 ID3 失败 {song_id}: {exc}")
 
 
 class AgentHandler(BaseHTTPRequestHandler):
@@ -977,6 +1052,9 @@ class AgentHandler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(length))
         self.send_header("Content-Disposition", f'inline; filename*=UTF-8\'\'{urllib.parse.quote(filename)}')
         self.send_header("Access-Control-Allow-Origin", "*")
+        album_name = (meta.get("al") or {}).get("name") or ""
+        if album_name:
+            self.send_header("X-NaviMusic-Album", urllib.parse.quote(str(album_name)))
         if status == 206:
             self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
         self.end_headers()

@@ -39,8 +39,8 @@ import org.json.JSONObject;
 
 import java.io.File;
 import java.io.FileOutputStream;
-import java.io.InputStream;
 import java.io.OutputStream;
+import java.net.URLDecoder;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -1130,12 +1130,21 @@ public class PlaybackService extends Service {
                 try (Response resp = Api.clientForSave(this).newCall(new Request.Builder().url(url).build()).execute()) {
                     ResponseBody body = resp.body();
                     if (!resp.isSuccessful() || body == null) return;
-                    long len = body.contentLength();
-                    if (len > 0 && len < 1024) return;
+                    byte[] mp3 = body.bytes();
+                    if (mp3.length < 1024) return;
+                    // 先落盘歌词与封面，再一并写进 MP3 的 ID3 标签
+                    saveLocalExtras(s, !hasLyrics, !hasCover);
+                    String album = "";
+                    String albumHeader = resp.header("X-NaviMusic-Album");
+                    if (albumHeader != null && !albumHeader.isEmpty()) {
+                        try { album = URLDecoder.decode(albumHeader, "UTF-8"); } catch (Exception ignored) {}
+                    }
+                    byte[] tagged = Mp3Tagger.tag(mp3, s.name, s.artist, album,
+                            LocalMusic.readLyrics(this, s), LocalMusic.readCover(this, s));
                     if (Build.VERSION.SDK_INT >= 29) {
-                        saveMediaStore(name, body);
+                        saveMediaStore(name, tagged);
                     } else {
-                        savePublicFile(name, body);
+                        savePublicFile(name, tagged);
                     }
                     Prefs.markLocal(this, name);
                     loadLocalSongs();
@@ -1143,8 +1152,9 @@ public class PlaybackService extends Service {
                     Api.log("save local failed: " + e.getMessage());
                     return;
                 }
+            } else {
+                saveLocalExtras(s, !hasLyrics, !hasCover);
             }
-            saveLocalExtras(s, !hasLyrics, !hasCover);
         });
     }
 
@@ -1181,7 +1191,7 @@ public class PlaybackService extends Service {
         }
     }
 
-    private void saveMediaStore(String name, ResponseBody body) throws Exception {
+    private void saveMediaStore(String name, byte[] data) throws Exception {
         ContentValues cv = new ContentValues();
         cv.put(MediaStore.Audio.Media.DISPLAY_NAME, name);
         cv.put(MediaStore.Audio.Media.RELATIVE_PATH, "Music/NaviMusic/");
@@ -1190,7 +1200,7 @@ public class PlaybackService extends Service {
         Uri uri = getContentResolver().insert(MediaStore.Audio.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY), cv);
         if (uri == null) throw new IllegalStateException("MediaStore insert 返回 null");
         try (OutputStream out = getContentResolver().openOutputStream(uri, "w")) {
-            copy(body.byteStream(), out);
+            out.write(data);
         } catch (Exception e) {
             getContentResolver().delete(uri, null, null);
             throw e;
@@ -1200,7 +1210,7 @@ public class PlaybackService extends Service {
         getContentResolver().update(uri, done, null, null);
     }
 
-    private void savePublicFile(String name, ResponseBody body) throws Exception {
+    private void savePublicFile(String name, byte[] data) throws Exception {
         File dir = new File(android.os.Environment.getExternalStoragePublicDirectory(
                 android.os.Environment.DIRECTORY_MUSIC), "NaviMusic");
         if (!dir.exists() && !dir.mkdirs()) throw new IllegalStateException("无法创建目录");
@@ -1208,7 +1218,7 @@ public class PlaybackService extends Service {
         if (target.exists()) return;
         File part = new File(dir, name + ".part");
         try (OutputStream out = new FileOutputStream(part)) {
-            copy(body.byteStream(), out);
+            out.write(data);
         }
         if (part.length() < 1024 || !target.exists() && !part.renameTo(target)) {
             part.delete();
@@ -1216,12 +1226,6 @@ public class PlaybackService extends Service {
         }
         MediaScannerConnection.scanFile(this, new String[]{target.getAbsolutePath()},
                 new String[]{"audio/mpeg"}, null);
-    }
-
-    private static void copy(InputStream in, OutputStream out) throws Exception {
-        byte[] buf = new byte[65536];
-        int n;
-        while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
     }
 
     private boolean isWifi() {

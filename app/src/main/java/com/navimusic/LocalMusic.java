@@ -72,7 +72,7 @@ public final class LocalMusic {
         return out;
     }
 
-    /** 返回「歌手-歌曲.mp3 文件名 → content:// Uri」映射，用于按歌名优先命中本地音频。 */
+    /** 返回「歌曲名 - 作者.mp3 文件名 → content:// Uri」映射，用于按歌名优先命中本地音频。 */
     public static Map<String, String> index(Context c) {
         Map<String, String> out = new HashMap<>();
         for (Song s : load(c)) {
@@ -222,11 +222,20 @@ public final class LocalMusic {
         return r.equals(DIR) || r.startsWith(DIR + "/");
     }
 
+    /** 解析「歌曲名 - 作者.mp3」，兼容无分隔符或旧格式文件名。 */
     private static Song fromFile(String fileName, String uri) {
         String base = fileName.length() > 4 ? fileName.substring(0, fileName.length() - 4) : fileName;
-        int dash = base.indexOf('-');
-        String artist = dash > 0 ? base.substring(0, dash).trim() : "未知歌手";
-        String name = dash > 0 ? base.substring(dash + 1).trim() : base.trim();
+        int sep = base.lastIndexOf(" - ");
+        String name;
+        String artist;
+        if (sep > 0) {
+            name = base.substring(0, sep).trim();
+            artist = base.substring(sep + 3).trim();
+        } else {
+            int dash = base.indexOf('-');
+            artist = dash > 0 ? base.substring(0, dash).trim() : "未知歌手";
+            name = dash > 0 ? base.substring(dash + 1).trim() : base.trim();
+        }
         if (artist.isEmpty()) artist = "未知歌手";
         if (name.isEmpty()) name = "未知歌曲";
         return new Song("local:" + fileName, name, artist, uri);
