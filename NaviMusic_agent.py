@@ -675,6 +675,12 @@ class AgentHandler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", "0")
         self.end_headers()
 
+    def end_headers(self) -> None:
+        # 禁用 keep-alive：避免 OkHttp / MediaPlayer 复用被切歌中断的陈旧连接
+        self.send_header("Connection", "close")
+        self.close_connection = True
+        super().end_headers()
+
     def _dispatch(self) -> None:
         if not self._authorized():
             self._json(401, {"code": 401, "msg": "需要有效的 X-Player-Token"})
@@ -683,8 +689,13 @@ class AgentHandler(BaseHTTPRequestHandler):
         if parts.path.startswith("/car/"):
             try:
                 self._handle_car(parts)
+            except (ConnectionResetError, BrokenPipeError, ConnectionAbortedError):
+                return  # 客户端切歌主动断开，属正常现象
             except Exception as exc:
-                self._json(500, {"code": 500, "msg": str(exc)})
+                try:
+                    self._json(500, {"code": 500, "msg": str(exc)})
+                except (ConnectionResetError, BrokenPipeError, ConnectionAbortedError):
+                    return
         else:
             self._forward(parts)
 
@@ -717,9 +728,6 @@ class AgentHandler(BaseHTTPRequestHandler):
             self.send_header("Access-Control-Allow-Origin", "*")
             if send_len is not None:
                 self.send_header("Content-Length", send_len)
-            else:
-                self.send_header("Connection", "close")
-                self.close_connection = True
             self.end_headers()
             down = 0
             if self.command != "HEAD":
@@ -1024,7 +1032,7 @@ class AgentHandler(BaseHTTPRequestHandler):
             try:
                 ensure_local_mp3(song_id, filename, url, _int(entry.get("size"), 0))
             except Exception as exc:
-                STORE.mark_bad(song_id, meta.get("name", ""), meta.get("artist", ""), f"缓存失败: {exc}")
+                # 冷缓存/网络波动导致的临时失败，不写入不可播放名单，避免清空缓存后误杀大量歌曲
                 self._json(502, {"code": 502, "msg": f"电脑端缓存失败: {exc}"})
                 return
         STORE.unmark_bad(song_id)
@@ -1332,7 +1340,8 @@ def recheck_unplayable() -> tuple[int, int]:
             ok, reason = probe_song(sid)
         except Exception as exc:
             ok, reason = False, f"重检失败: {exc}"
-        if ok:
+        # 历史版本曾把「缓存失败」误记为不可播放，重检时直接恢复
+        if ok or reason.startswith("缓存失败") or reason.startswith("重检失败"):
             STORE.unmark_bad(sid)
             recovered += 1
         else:

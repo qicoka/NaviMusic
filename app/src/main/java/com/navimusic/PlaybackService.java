@@ -111,6 +111,8 @@ public class PlaybackService extends Service {
     private Lyrics lyrics = Lyrics.empty();
     private int pendingSeek = 0;
     private int playGeneration = 0;
+    private int activePlaybackGen = 0;
+    private long lastErrorToast = 0L;
     private int skipStreak = 0;
     private int serverFailStreak = 0;
     private int serverSuccessStreak = 0;
@@ -166,15 +168,18 @@ public class PlaybackService extends Service {
             next();
         };
         errorListener = (mp, what, extra) -> {
-            if (mp != player) return true;
+            if (mp != player || activePlaybackGen != playGeneration) return true;
             if (what == MEDIA_ERR_ABORTED) return true;
+            // 仅 IO/超时归为连接失败；解码类错误按歌曲不可用处理，避免误报「服务器连接失败」
+            boolean ioError = extra == -1004 || extra == -110;
             handlePlaybackFailure(playGeneration, current(),
-                    "播放异常（" + what + "/" + extra + "）", false);
+                    "播放异常（" + what + "/" + extra + "）", false, ioError);
             return true;
         };
         player = new MediaPlayer();
         player.setAudioStreamType(AudioManager.STREAM_MUSIC);
         player.setOnPreparedListener(mp -> {
+            if (activePlaybackGen != playGeneration) return;
             ready = true;
             skipStreak = 0;
             cancelWatchdog();
@@ -682,6 +687,8 @@ public class PlaybackService extends Service {
                                        final String reason, final boolean authError,
                                        final boolean connectionError) {
         if (gen != playGeneration) return;
+        Api.log("playback failure: " + (s == null ? "null" : s.id)
+                + " · " + reason + " · connectionError=" + connectionError);
         cancelGapless();
         cancelWatchdog();
         ready = false;
@@ -764,6 +771,7 @@ public class PlaybackService extends Service {
         String reason = null;
         boolean authError = false;
         boolean connectionError = false;
+        boolean cacheError = false;
         try (Response resp = Api.clientForSave(this).newCall(
                 new Request.Builder().url(url).head().build()).execute()) {
             String ct = resp.header("Content-Type", "");
@@ -771,7 +779,9 @@ public class PlaybackService extends Service {
                 String body = resp.body() == null ? "" : resp.body().string();
                 reason = describeAudioError(resp.code(), body);
                 authError = resp.code() == 401;
-                connectionError = resp.code() >= 500;
+                // 502 是电脑端重新缓存 MP3 失败（清空缓存后的冷启动高发），不是服务器断连，也不应把歌曲拉黑
+                cacheError = resp.code() == 502;
+                connectionError = resp.code() >= 500 && !cacheError;
             }
         } catch (Exception e) {
             reason = "无法连接音频源: " + e.getMessage();
@@ -780,15 +790,35 @@ public class PlaybackService extends Service {
         final String err = reason;
         final boolean isAuthError = authError;
         final boolean isConnectionError = connectionError;
+        final boolean isCacheError = cacheError;
         main.post(() -> {
             if (gen != playGeneration || current() == null || !s.id.equals(current().id)) return;
             if (err != null) {
-                handlePlaybackFailure(gen, s, err, isAuthError, isConnectionError);
+                if (isCacheError) {
+                    handleCacheFailure(gen, s, err);
+                } else {
+                    handlePlaybackFailure(gen, s, err, isAuthError, isConnectionError);
+                }
                 return;
             }
             onServerOk();
             startPlayback(gen, s, url, seekMs);
         });
+    }
+
+    /** PC 端冷缓存失败：跳过该曲且不加入不可播放名单、不触发连接失败穿插。 */
+    private void handleCacheFailure(final int gen, final Song s, final String reason) {
+        if (gen != playGeneration) return;
+        cancelGapless();
+        cancelWatchdog();
+        ready = false;
+        playing = false;
+        updateSession();
+        notifyPlayState();
+        Api.log("cache failure: " + (s == null ? "null" : s.id) + " · " + reason);
+        skipStreak++;
+        notifyError(reason);
+        next();
     }
 
     private String describeAudioError(int code, String body) {
@@ -801,6 +831,7 @@ public class PlaybackService extends Service {
     }
 
     private void startPlayback(final int gen, final Song s, String url, int seekMs) {
+        activePlaybackGen = gen;
         ready = false;
         // seekMs 为相对裁剪起点的位置，叠加 trimStartMs 后直接跳过头部的静音/淡入
         pendingSeek = Math.max(0, trimStartMs) + Math.max(0, seekMs);
@@ -816,7 +847,7 @@ public class PlaybackService extends Service {
         } catch (Exception e) {
             Api.log((s.isLocal() ? "local play failed: " : "stream play failed: ")
                     + url + " · " + e.getMessage());
-            handlePlaybackFailure(gen, s, "无法连接音频源: " + e.getMessage(), false, !s.isLocal());
+            handlePlaybackFailure(gen, s, "无法连接音频源: " + e.getMessage(), false, false);
         }
     }
 
@@ -1355,8 +1386,14 @@ public class PlaybackService extends Service {
         main.post(() -> { for (Callback cb : callbacks) cb.onLikeChanged(liked); });
     }
 
+    /** 错误提示节流，避免网络抖动时连续弹同样的 Toast；暂停类重要提示不受限制。 */
     private void notifyError(String msg) {
-        main.post(() -> { for (Callback cb : callbacks) cb.onError(msg); });
+        main.post(() -> {
+            long now = System.currentTimeMillis();
+            if (now - lastErrorToast < 4000 && !msg.contains("已暂停")) return;
+            lastErrorToast = now;
+            for (Callback cb : callbacks) cb.onError(msg);
+        });
     }
 
     @Override

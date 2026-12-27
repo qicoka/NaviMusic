@@ -20,3 +20,4 @@ __pycache__/
 *.pyc
 _ui.xml
 device_preview.png
+agent_debug.log
