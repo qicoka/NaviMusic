@@ -1,4 +1,4 @@
-# NaviMusic 1.32
+# NaviMusic 1.33
 
 车载极简音乐播放器，面向 Android 7.0（minSdk 24）及以上，配合手机支架与地图分屏使用。应用显示名与包名统一为 `NaviMusic` / `com.navimusic`，本地 PC 服务、缓存目录与数据库均以 `NaviMusic` 命名。
 
@@ -6,10 +6,11 @@ NaviMusic 由两部分组成：手机端 APK 只保存访问 Token、播放状�
 
 ## 版本与提交规则
 
-当前版本 `1.32`（`versionCode 33`）。此后每次代码修改，`versionName` 递增 `0.01`（如 `1.33`、`1.34`），`versionCode` 加 1，更新 APK 文件名 `NaviMusic-<版本>.apk`，然后提交并推送 GitHub，并在 Releases 发布对应 APK 附件，提交信息写明变更点。README 的版本记录同步更新。
+当前版本 `1.33`（`versionCode 34`）。此后每次代码修改，`versionName` 递增 `0.01`（如 `1.34`、`1.35`），`versionCode` 加 1，更新 APK 文件名 `NaviMusic-<版本>.apk`，然后提交并推送 GitHub，并在 Releases 发布对应 APK 附件，提交信息写明变更点。README 的版本记录同步更新。
 
 | 版本 | 说明 |
 |---|---|
+| 1.33 | 无缝播放链路重构：trim 元数据改由 PC Agent 用 ffmpeg 扫描缓存 MP3 头尾静音并保存到 `Music/NaviMusic/.trim/<songId>.txt`，手机端只读取本地缓存或请求 `/car/trim`（没有就 pass，PC 端后台补算后下次命中），不再本地解码；播放当前歌曲时即通知 PC `/car/prefetch` 提前下载下一首 MP3 并计算 trim；乱序模式改为进入时先生成固定洗牌播放列表，`next()` 与预载共用同一首；删除手机端 `TrimScanner.java` |
 | 1.32 | 加固乱序模式下的无缝预载：切换播放模式时立即作废旧预载并按新模式重排；预载选歌改为逐个 HEAD 预检并跳过 VIP/无完整音源歌曲（真 422 加入不可播放名单），网络/冷缓存故障则停止预载并回退常规切歌 |
 | 1.31 | 重做 EQ 预设曲线：按常见 Android/高通 offload 5 段均衡器实际中心频率（约 75/290/1120/2850/10000 Hz）用对数频率插值，并把各预设增益从 ±1~3 dB 提升到 ±2~8 dB，切换可听；新增 `EqPresets` 应用日志便于核对实际频带与增益，`applyEq` 增加音频会话有效性判断 |
 | 1.30 | 歌单页与歌曲列表页标题右侧新增「刷新」按钮：绕过 PC Agent 缓存（我的歌单 10 分钟、歌单歌曲/每日推荐/心动模式 30 分钟、点播榜 1 小时）重新拉取网易云最新数据；Agent 各 `/car/*` 接口支持 `force=1` 跳过并覆盖缓存 |
@@ -54,7 +55,7 @@ NaviMusic 由两部分组成：手机端 APK 只保存访问 Token、播放状�
 
 | 文件 | 作用 |
 |---|---|
-| `NaviMusic-1.32.apk` | 手机端安装包（版本 1.32，亦发布在 GitHub Releases） |
+| `NaviMusic-1.33.apk` | 手机端安装包（版本 1.33，亦发布在 GitHub Releases） |
 | `app/` | Android 工程源码（Java、布局、矢量图标、Manifest） |
 | `NaviMusic_agent.py` | PC 端常驻 Agent，监听 `*:30488`，提供 `/car/*`、30 天流量 GUI、不可播放列表与重检 |
 | `NaviMusic_config.json` | Agent 本地配置（Token、Cookie、上游端口、音质、缓存目录；含登录态，已加入 `.gitignore`） |
@@ -94,7 +95,7 @@ GUI 包含近 30 天每日流量图（云端流量与 PC 缓存流量并列双�
 
 ### 4. 手机安装与设置
 
-从 GitHub Releases 下载 `NaviMusic-1.32.apk`（或使用本仓库同名文件）安装，包名 `com.navimusic`。首次安装若提示 `INSTALL_FAILED_USER_RESTRICTED`，在小米手机「设置 → 开发者选项 → USB 安装（通过 USB 安装应用）」开启并在弹窗点允许；其他品牌需允许「安装未知应用」。
+从 GitHub Releases 下载 `NaviMusic-1.33.apk`（或使用本仓库同名文件）安装，包名 `com.navimusic`。首次安装若提示 `INSTALL_FAILED_USER_RESTRICTED`，在小米手机「设置 → 开发者选项 → USB 安装（通过 USB 安装应用）」开启并在弹窗点允许；其他品牌需允许「安装未知应用」。
 
 打开 NaviMusic → 右上角齿轮进入设置：
 
@@ -120,7 +121,7 @@ GUI 包含近 30 天每日流量图（云端流量与 PC 缓存流量并列双�
 
 本地优先播放：切歌时先按 `歌曲名 - 作者.mp3` 在手机 `Music/NaviMusic/` 查找已下载音频，命中即直接播放；歌词先读 `files/lyrics/<id>.lrc`、封面先读 `files/covers/<id>.jpg`，未命中才请求 PC Agent 并写入本地缓存。保存 MP3 时一并写入 ID3 标签（标题、艺术家、唱片集、USLT 歌词、APIC 封面）并保存歌词与封面到应用缓存（已有 MP3 缺哪项补哪项），后台播放同样生效；PC 端缓存 MP3 也用 mutagen 写入完整标签与内嵌歌词/封面；连续连接失败超过 3 次后仍按「1 首本地 + 3 首服务器」穿插播放。
 
-无缝播放（设置中可开关，默认开启）：本地 MP3 首次播放时用 `MediaExtractor` + `MediaCodec` 解码头尾各最多 8 秒的 PCM，以 20ms 窗口 RMS 找出静音/淡出边界并缓存到 `files/trim/<key>.txt`（`startMs,endMs`）；播放时 `seekTo(startMs)` 跳过头部空白，UI 进度与歌词时间轴按有效区间计算。距有效终点 6 秒时第二个 MediaPlayer 预载下一首（与当前播放器共享 AudioSession 并调用 `setNextMediaPlayer()`），到达 `endMs - 80ms` 平滑切换；单曲循环不预载，预载失败自动回退常规切歌。
+无缝播放（设置中可开关，默认开启）：trim 元数据由 PC Agent 用 ffmpeg 解码缓存 MP3 头尾各最多 8 秒的 PCM，以 20ms 窗口 RMS 找出静音/淡出边界并保存到 `Music/NaviMusic/.trim/<songId>.txt`（`startMs,endMs,mtime`）；手机端先读本地缓存 `files/trim/<key>.txt`，未命中则请求 `/car/trim` 获取，PC 端尚未算好时本次先 pass（不裁剪），下次播放或预载时再取。播放当前歌曲时即调用 `/car/prefetch` 让 PC 端把下一首 MP3 提前下载好并后台计算 trim；播放时 `seekTo(startMs)` 跳过头部空白，UI 进度与歌词时间轴按有效区间计算。距有效终点 6 秒时第二个 MediaPlayer 预载已确定的下一首（乱序模式进入时先生成固定洗牌播放列表），与当前播放器共享 AudioSession 并调用 `setNextMediaPlayer()`，到达 `endMs - 80ms` 平滑切换；单曲循环不预载，预载失败自动回退常规切歌。
 
 播放容错：每首歌 HEAD 预检（检查 `Content-Type` 含 audio），检测到 422 无完整 MP3/VIP/试听或 502 缓存失败时自动记入 PC Agent 不可播放列表并提示「该曲异常，即将播放下一曲」；网络不可达、超时或 5xx 视为「服务器连接失败」，不写入不可播放名单，命中本地已下载音频时立即改播本地歌曲，连续失败超过 3 次后自动读取手机 `Music/NaviMusic/` 下已下载的音乐穿插播放（1 首本地 + 3 首服务器循环，本地歌曲在播放列表中标注 `[本地]`），仅在本地无已下载音乐且连续失败时才暂停，服务器连续 6 首成功播放后自动恢复正常纯服务器播放；每首歌启动 5 秒 watchdog（本地歌 10 秒），超时同样提示并自动下一曲；忽略切歌产生的 `-38 MEDIA_ERR_ABORTED` 良性中断；启动与切歌时按黑名单直接跳过不可播放歌曲。成功播放后按「歌曲名 - 作者.mp3」保存到本地（API 29+ 用 MediaStore + RELATIVE_PATH，API 24–28 用公共目录 + MediaScannerConnection），仅 `type=mp3` 且无 `freeTrialInfo` 才保存。
 

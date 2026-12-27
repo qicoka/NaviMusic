@@ -42,6 +42,7 @@ import java.io.FileOutputStream;
 import java.io.OutputStream;
 import java.net.URLDecoder;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -128,6 +129,9 @@ public class PlaybackService extends Service {
     private boolean localInterleave = false;
     private volatile List<Song> localSongs = new ArrayList<>();
     private volatile Map<String, String> localFileMap = new HashMap<>();
+    /** 乱序模式：进入时先洗牌生成固定播放顺序，使下一首在预载前就已确定。 */
+    private final List<Integer> shuffleOrder = new ArrayList<>();
+    private int shuffleCursor = -1;
     private Runnable watchdog = null;
     private final Set<String> badIds = new HashSet<>();
     private volatile boolean badLoaded = false;
@@ -382,6 +386,7 @@ public class PlaybackService extends Service {
     public void setQueue(List<Song> songs, int startIndex) {
         List<Song> base = songs == null ? new ArrayList<>() : new ArrayList<>(songs);
         queue = maybeMixQueue(base, startIndex);
+        if (Prefs.playMode(this) == Prefs.MODE_SHUFFLE) rebuildShuffleOrder(startIndex);
         play(startIndex);
     }
 
@@ -400,6 +405,7 @@ public class PlaybackService extends Service {
         } else {
             queue = saved;
         }
+        if (Prefs.playMode(this) == Prefs.MODE_SHUFFLE) rebuildShuffleOrder(startIndex);
         play(startIndex, position);
     }
 
@@ -602,25 +608,85 @@ public class PlaybackService extends Service {
         loadBadIds();
     }
 
+    /** 乱序模式：把当前歌曲放首位，其余索引一次性 Fisher-Yates 洗牌，得到确定的播放顺序。 */
+    private void rebuildShuffleOrder(int currentIdx) {
+        shuffleOrder.clear();
+        int n = queue.size();
+        if (n <= 0) { shuffleCursor = -1; return; }
+        List<Integer> rest = new ArrayList<>();
+        for (int i = 0; i < n; i++) if (i != currentIdx) rest.add(i);
+        Collections.shuffle(rest);
+        shuffleOrder.add(Math.max(0, Math.min(n - 1, currentIdx)));
+        shuffleOrder.addAll(rest);
+        shuffleCursor = 0;
+    }
+
+    /** 查看乱序表中的下一首（不推进游标），一轮结束后重新洗牌。 */
+    private int peekShuffleNext() {
+        if (queue.size() <= 1) return -1;
+        if (shuffleOrder.isEmpty() || shuffleCursor < 0 || shuffleCursor >= shuffleOrder.size() - 1) {
+            rebuildShuffleOrder(index);
+        }
+        return shuffleCursor + 1 < shuffleOrder.size() ? shuffleOrder.get(shuffleCursor + 1) : -1;
+    }
+
+    private void advanceShuffle(int chosenIdx) {
+        if (shuffleOrder.isEmpty() || shuffleCursor < 0) return;
+        int nextPos = shuffleCursor + 1;
+        if (nextPos < shuffleOrder.size() && shuffleOrder.get(nextPos) == chosenIdx) {
+            shuffleCursor = nextPos;
+            return;
+        }
+        int pos = shuffleOrder.indexOf(chosenIdx);
+        if (pos > shuffleCursor) shuffleCursor = pos;
+        else rebuildShuffleOrder(chosenIdx);
+    }
+
+    /** 选出下一首可播索引（不推进乱序游标），供 next() 与 preloadNext() 共用。 */
+    private int findNextPlayableIndex() {
+        int n = queue.size();
+        if (n <= 1) return -1;
+        if (Prefs.playMode(this) == Prefs.MODE_SHUFFLE && !localInterleave) {
+            for (int step = 0; step < n; step++) {
+                int cand = peekShuffleNext();
+                if (cand < 0) return -1;
+                Song s = queue.get(cand);
+                if (cand == index || s == null || s.id.isEmpty()) {
+                    advanceShuffle(cand);
+                    continue;
+                }
+                synchronized (badIds) {
+                    if (!badIds.contains(s.id)) return cand;
+                }
+                advanceShuffle(cand);
+            }
+            return -1;
+        }
+        int start = (index + 1) % n;
+        for (int k = 0; k < n; k++) {
+            int i = (start + k) % n;
+            if (i == index) continue;
+            Song s = queue.get(i);
+            if (s == null || s.id.isEmpty()) continue;
+            synchronized (badIds) {
+                if (!badIds.contains(s.id)) return i;
+            }
+        }
+        return -1;
+    }
+
     public void setPlayMode(int mode) {
         Prefs.playMode(this, mode);
         refreshBadIds();
+        if (mode == Prefs.MODE_SHUFFLE) rebuildShuffleOrder(index);
         // 播放模式改变时作废旧模式下已选好的预载歌曲，按新模式重新安排
         cancelGapless();
         if (Prefs.gapless(this)) scheduleGapless(playGeneration, current());
     }
 
     public void next() {
-        if (queue.isEmpty()) return;
-        int n = queue.size();
-        int start;
-        if (Prefs.playMode(this) == Prefs.MODE_SHUFFLE && n > 1 && !localInterleave) {
-            start = (int) (Math.random() * n);
-            if (start == index) start = (start + 1 + (int) (Math.random() * (n - 1))) % n;
-        } else {
-            start = (index + 1) % n;
-        }
-        play(start);
+        int target = findNextPlayableIndex();
+        if (target >= 0) play(target);
     }
 
     public void prev() {
@@ -663,6 +729,10 @@ public class PlaybackService extends Service {
             return;
         }
         index = target;
+        if (Prefs.playMode(this) == Prefs.MODE_SHUFFLE) {
+            if (shuffleOrder.isEmpty()) rebuildShuffleOrder(index);
+            else advanceShuffle(index);
+        }
         pendingSeek = Math.max(0, seekMs);
         Song selected = queue.get(index);
         if (!selected.isLocal()) {
@@ -689,6 +759,9 @@ public class PlaybackService extends Service {
         updateSession();
         notifyPlayState();
         final String url = streamUrl(s);
+        // 播放第一首时即让 PC 端提前把下一首 MP3 下载好并计算 trim
+        final int nextIdx = findNextPlayableIndex();
+        if (nextIdx >= 0) prefetchOnAgent(queue.get(nextIdx));
         io.execute(() -> {
             int[] trim = trimFor(s, url);
             main.post(() -> {
@@ -904,19 +977,37 @@ public class PlaybackService extends Service {
         }
     }
 
-    /** 读取缓存的 trim 元数据；本地已有音频但尚未扫描时在后台解码并缓存。服务器流未落盘时不裁剪。 */
+    /** 本地有 trim 直接用，没有则向 PC Agent 获取并缓存；PC 端尚未算好就先 pass，下次播放再取。 */
     private int[] trimFor(Song s, String url) {
-        if (!Prefs.gapless(this) || s == null) return new int[]{0, 0};
+        if (!Prefs.gapless(this) || s == null || s.id.isEmpty()) return new int[]{0, 0};
         int[] cached = LocalMusic.readTrim(this, s);
         if (cached != null) return cached;
-        String localUri = s.isLocal() ? s.localUri : localFileMap.get(s.safeFileName());
-        if (localUri == null) return new int[]{0, 0};
-        int[] scanned = TrimScanner.scan(this, localUri);
-        if (scanned != null && scanned[1] > scanned[0]) {
-            LocalMusic.saveTrim(this, s, scanned[0], scanned[1]);
-            return scanned;
+        try {
+            JSONObject o = Api.getJson(this, "car/trim", params("id", s.id));
+            if (o.optBoolean("ready")) {
+                int a = o.optInt("startMs");
+                int b = o.optInt("endMs");
+                if (b > a) {
+                    LocalMusic.saveTrim(this, s, a, b);
+                    return new int[]{a, b};
+                }
+            }
+        } catch (Exception e) {
+            Api.log("trim fetch failed: " + e.getMessage());
         }
         return new int[]{0, 0};
+    }
+
+    /** 让 PC Agent 提前下载下一首 MP3 并后台计算 trim，不阻塞当前播放。 */
+    private void prefetchOnAgent(Song s) {
+        if (s == null || s.isLocal() || s.id.isEmpty() || !Prefs.gapless(this)) return;
+        Map<String, String> p = params("id", s.id);
+        p.put("name", s.name);
+        p.put("artist", s.artist);
+        io.execute(() -> {
+            try { Api.getJson(this, "car/prefetch", p); }
+            catch (Exception e) { Api.log("prefetch failed: " + e.getMessage()); }
+        });
     }
 
     private void cancelTimersOnly() {
@@ -1001,49 +1092,42 @@ public class PlaybackService extends Service {
         main.postDelayed(endTimer, remain);
     }
 
-    /** 选下一首可播歌曲并在后台解析其 trim 元数据，随后用第二个 MediaPlayer 预载。 */
+    /** 按已确定的下一首（乱序用固定洗牌表）做 HEAD 预检、PC 端预下载与 trim 获取，再预载播放器。 */
     private void preloadNext(int gen) {
         if (gen != playGeneration || !playing || player == null) return;
-        int n = queue.size();
-        if (n <= 1) return;
-        int start;
-        if (Prefs.playMode(this) == Prefs.MODE_SHUFFLE && !localInterleave) {
-            start = (int) (Math.random() * n);
-            if (start == index) start = (start + 1 + (int) (Math.random() * (n - 1))) % n;
-        } else {
-            start = (index + 1) % n;
-        }
-        final int first = start;
+        final int idx = findNextPlayableIndex();
+        if (idx < 0) return;
         io.execute(() -> {
-            for (int k = 0; k < n; k++) {
-                final int idx = (first + k) % n;
-                if (idx == index) continue;
-                Song cand = queue.get(idx);
-                if (cand == null || cand.id.isEmpty()) continue;
-                synchronized (badIds) {
-                    if (badIds.contains(cand.id)) continue;
+            Song cand = queue.get(idx);
+            if (cand == null || cand.id.isEmpty()) return;
+            final Song s = withLocalUri(cand);
+            final String url = streamUrl(s);
+            // 在线歌曲先确保 PC 端已下载 MP3 并后台计算 trim
+            if (!s.isLocal()) {
+                try {
+                    Map<String, String> p = params("id", s.id);
+                    p.put("name", s.name);
+                    p.put("artist", s.artist);
+                    Api.getJson(this, "car/prefetch", p);
+                } catch (Exception e) {
+                    Api.log("prefetch failed: " + e.getMessage());
                 }
-                final Song s = withLocalUri(cand);
-                final String url = streamUrl(s);
-                // 乱序随机挑中的歌先做 HEAD 预检，避免 VIP/无音源歌曲白预载
-                PrecheckResult pc = precheckAudio(s, url);
-                if (pc.reason != null) {
-                    if (!pc.connectionError && !pc.cacheError && !pc.authError) {
-                        synchronized (badIds) { badIds.add(s.id); }
-                        markBadOnAgent(s, pc.reason);
-                    }
-                    // 网络或冷缓存故障时停止继续扫，到点由 promoteNext 回退常规切歌
-                    if (pc.connectionError || pc.cacheError) return;
-                    continue;
+            }
+            PrecheckResult pc = precheckAudio(s, url);
+            if (pc.reason != null) {
+                if (!pc.connectionError && !pc.cacheError && !pc.authError) {
+                    synchronized (badIds) { badIds.add(s.id); }
+                    markBadOnAgent(s, pc.reason);
                 }
-                final int[] trim = trimFor(s, url);
-                main.post(() -> {
-                    if (gen == playGeneration && playing && player != null) {
-                        prepareNextPlayer(gen, idx, s, url, trim);
-                    }
-                });
                 return;
             }
+            // 本地有 trim 直接用；否则从 PC 端重新获取，PC 端尚未算好就 pass
+            final int[] trim = trimFor(s, url);
+            main.post(() -> {
+                if (gen == playGeneration && playing && player != null) {
+                    prepareNextPlayer(gen, idx, s, url, trim);
+                }
+            });
         });
     }
 
@@ -1118,6 +1202,7 @@ public class PlaybackService extends Service {
         nextPlayer = null;
         nextSong = null;
         index = nextIndex;
+        if (Prefs.playMode(this) == Prefs.MODE_SHUFFLE) advanceShuffle(index);
         trimStartMs = nextTrimStartMs;
         trimEndMs = nextTrimEndMs;
         nextIndex = -1;

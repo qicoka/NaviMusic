@@ -8,17 +8,20 @@ GUI 显示近 30 天每日流量（云端流量与 PC 缓存流量分开统计�
 
 from __future__ import annotations
 
+import array
 import base64
 import hashlib
 import hmac
 import http.client
 import io
 import json
+import math
 import os
 import re
 import secrets
 import shutil
 import sqlite3
+import subprocess
 import sys
 import threading
 import time
@@ -654,6 +657,169 @@ def ensure_local_mp3(song_id: str, filename: str, url: str, expected_size: int =
         raise
 
 
+# 无缝播放的 trim 元数据：由 PC 端扫描缓存 MP3 头尾静音并持久化，手机端只读取，不再本地解码
+TRIM_WINDOW_MS = 20
+TRIM_SCAN_MS = 8.0
+TRIM_THRESHOLD = 250          # 约 -42 dBFS 的 16bit PCM RMS
+TRIM_MARGIN_MS = 40
+TRIM_SAMPLE_RATE = 8000
+TRIM_INFLIGHT: set[str] = set()
+TRIM_LOCK = threading.Lock()
+
+
+def _ffmpeg_bin() -> str:
+    """优先使用完整的 WinGet ffmpeg，其次退回 PATH 中的 ffmpeg。"""
+    candidates = [
+        str(Path(os.environ.get("LOCALAPPDATA", "")) / "Microsoft" / "WinGet" / "Packages"
+            / "Gyan.FFmpeg_Microsoft.Winget.Source_8wekyb3d8bbwe"
+            / "ffmpeg-8.1.2-full_build" / "bin" / "ffmpeg.exe"),
+        shutil.which("ffmpeg") or "",
+    ]
+    for exe in candidates:
+        if exe and Path(exe).is_file():
+            return exe
+    return ""
+
+
+def _mp3_duration_s(path: Path, exe: str) -> float:
+    try:
+        r = subprocess.run([exe, "-hide_banner", "-i", str(path)],
+                           stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=15)
+        m = re.search(r"Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)",
+                      r.stderr.decode("utf-8", errors="replace"))
+        if m:
+            return int(m[1]) * 3600 + int(m[2]) * 60 + float(m[3])
+    except Exception:
+        pass
+    return 0.0
+
+
+def _decode_pcm(path: Path, exe: str, start_s: float, span_s: float) -> bytes:
+    cmd = [exe, "-v", "error", "-ss", f"{start_s:.3f}", "-i", str(path),
+           "-t", f"{span_s:.3f}", "-f", "s16le", "-ac", "1",
+           "-ar", str(TRIM_SAMPLE_RATE), "-"]
+    r = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=20)
+    return r.stdout
+
+
+def _rms_hit_ms(pcm: bytes, first_hit: bool, origin_ms: float) -> int | None:
+    samples = array.array("h")
+    samples.frombytes(pcm[: len(pcm) - len(pcm) % 2])
+    win = TRIM_SAMPLE_RATE * TRIM_WINDOW_MS // 1000
+    hit: int | None = None
+    for i in range(0, len(samples) - win + 1, win):
+        chunk = samples[i:i + win]
+        rms = math.sqrt(sum(v * v for v in chunk) / win)
+        if rms > TRIM_THRESHOLD:
+            hit = int(origin_ms + (i // win) * TRIM_WINDOW_MS)
+            if first_hit:
+                break
+    return hit
+
+
+def trim_file_path(song_id: str) -> Path:
+    return Path(STORE.config["cache_dir"]) / ".trim" / f"{str(song_id)}.txt"
+
+
+def read_trim(song_id: str, target: Path | None = None) -> tuple[int, int] | None:
+    """读取已持久化的 trim；MP3 被替换（mtime 变化）时视为失效。"""
+    try:
+        f = trim_file_path(song_id)
+        parts = f.read_text(encoding="utf-8").strip().split(",")
+        if len(parts) != 3:
+            return None
+        start, end, mtime = int(parts[0]), int(parts[1]), int(parts[2])
+        if start < 0 or end <= start:
+            return None
+        if target is not None and mtime != int(target.stat().st_mtime):
+            return None
+        return start, end
+    except Exception:
+        return None
+
+
+def compute_and_save_trim(song_id: str, target: Path) -> tuple[int, int] | None:
+    """用 ffmpeg 解码头尾各 8 秒 PCM，按 20ms 窗口 RMS 找出有效区间并保存到 PC 端。"""
+    exe = _ffmpeg_bin()
+    if not exe or not target.exists() or target.stat().st_size <= 1024:
+        return None
+    dur_s = _mp3_duration_s(target, exe)
+    if dur_s < 4:
+        return None
+    dur_ms = int(dur_s * 1000)
+    span_s = min(TRIM_SCAN_MS, dur_s / 3)
+    head = _rms_hit_ms(_decode_pcm(target, exe, 0.0, span_s), True, 0.0)
+    tail_start_s = max(0.0, dur_s - span_s)
+    tail = _rms_hit_ms(_decode_pcm(target, exe, tail_start_s, span_s), False, tail_start_s * 1000)
+    if head is None or tail is None:
+        return None
+    start = max(0, head - TRIM_MARGIN_MS)
+    end = min(dur_ms, tail + TRIM_WINDOW_MS + TRIM_MARGIN_MS)
+    if end - start < dur_ms * 0.5:
+        return None
+    try:
+        f = trim_file_path(song_id)
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text(f"{start},{end},{int(target.stat().st_mtime)}", encoding="utf-8")
+    except OSError:
+        pass
+    return start, end
+
+
+def ensure_trim(song_id: str, target: Path | None = None) -> tuple[int, int] | None:
+    if target is None:
+        meta = get_song_meta(song_id)
+        target = Path(STORE.config["cache_dir"]) / song_filename(meta)
+    cached = read_trim(song_id, target)
+    if cached:
+        return cached
+    return compute_and_save_trim(song_id, target)
+
+
+def schedule_trim(song_id: str, target: Path) -> None:
+    """后台计算 trim 并落盘，避免同一首歌并发重复解码。"""
+    sid = str(song_id)
+    if read_trim(sid, target):
+        return
+    with TRIM_LOCK:
+        if sid in TRIM_INFLIGHT:
+            return
+        TRIM_INFLIGHT.add(sid)
+
+    def run() -> None:
+        try:
+            compute_and_save_trim(sid, target)
+        except Exception:
+            pass
+        finally:
+            with TRIM_LOCK:
+                TRIM_INFLIGHT.discard(sid)
+
+    threading.Thread(target=run, daemon=True).start()
+
+
+def download_cached_mp3(song_id: str) -> tuple[Path | None, str]:
+    """确保歌曲 MP3 已下载到 PC 缓存；返回 (文件, 错误原因)。"""
+    meta = get_song_meta(song_id)
+    filename = song_filename(meta)
+    target = Path(STORE.config["cache_dir"]) / filename
+    if target.exists() and target.stat().st_size > 1024:
+        return target, ""
+    urldata = upstream_json(
+        "/song/url/v1",
+        {"id": song_id, "level": STORE.config["quality"], "crypto": "weapi"},
+    )
+    entry = (urldata.get("data") or [{}])[0]
+    url, ftype, trial = entry.get("url"), entry.get("type"), entry.get("freeTrialInfo")
+    if not url or ftype != "mp3" or trial:
+        return None, "无完整 MP3 音源（需登录/VIP、非 MP3 或试听）"
+    try:
+        ensure_local_mp3(song_id, filename, url, _int(entry.get("size"), 0))
+    except Exception as exc:
+        return None, f"电脑端缓存失败: {exc}"
+    return target, ""
+
+
 def _id3_frame(frame_id: str, body: bytes) -> bytes:
     return frame_id.encode("ascii") + len(body).to_bytes(4, "big") + b"\x00\x00" + body
 
@@ -945,6 +1111,42 @@ class AgentHandler(BaseHTTPRequestHandler):
                 "size": max(1, len(songs)), "pages": 1,
             })
             return
+        if path == "/car/trim":
+            song_id = q.get("id", "")
+            if not song_id:
+                self._json(400, {"code": 400, "msg": "缺少 id"})
+                return
+            meta = get_song_meta(song_id)
+            target = Path(STORE.config["cache_dir"]) / song_filename(meta)
+            cached = read_trim(song_id, target)
+            if cached:
+                self._json(200, {
+                    "code": 200, "startMs": cached[0], "endMs": cached[1], "ready": True
+                })
+            else:
+                # 首次没有就 pass，后台异步计算，下次播放同一首歌即可命中
+                if target.exists() and target.stat().st_size > 1024:
+                    schedule_trim(song_id, target)
+                self._json(200, {"code": 200, "startMs": 0, "endMs": 0, "ready": False})
+            return
+        if path == "/car/prefetch":
+            song_id = q.get("id", "")
+            if not song_id:
+                self._json(400, {"code": 400, "msg": "缺少 id"})
+                return
+            target, err = download_cached_mp3(song_id)
+            if target is None:
+                self._json(200, {"code": 200, "ready": False, "msg": err})
+                return
+            schedule_trim(song_id, target)
+            cached = read_trim(song_id, target)
+            self._json(200, {
+                "code": 200, "ready": True,
+                "trimReady": bool(cached),
+                "startMs": cached[0] if cached else 0,
+                "endMs": cached[1] if cached else 0,
+            })
+            return
         if path == "/car/songs":
             self._car_songs(q, force)
             return
@@ -1130,33 +1332,22 @@ class AgentHandler(BaseHTTPRequestHandler):
             return
         meta = get_song_meta(song_id)
         filename = song_filename(meta)
-        cache_dir = Path(STORE.config["cache_dir"])
-        target = cache_dir / filename
-        if not (target.exists() and target.stat().st_size > 1024):
-            urldata = upstream_json(
-                "/song/url/v1",
-                {"id": song_id, "level": STORE.config["quality"], "crypto": "weapi"},
-            )
-            entry = (urldata.get("data") or [{}])[0]
-            url = entry.get("url")
-            ftype = entry.get("type")
-            trial = entry.get("freeTrialInfo")
-            if not url or ftype != "mp3" or trial:
-                reason = "无完整 MP3 音源（需登录/VIP、非 MP3 或试听）"
-                STORE.mark_bad(song_id, meta.get("name", ""), meta.get("artist", ""), reason)
+        target, err = download_cached_mp3(song_id)
+        if target is None:
+            if err.startswith("无完整 MP3 音源"):
+                STORE.mark_bad(song_id, meta.get("name", ""), meta.get("artist", ""), err)
                 self._json(422, {
                     "code": 422,
                     "msg": "该曲无完整 MP3 音源（需要登录/VIP，或非 MP3/试听片段）",
-                    "type": ftype,
-                    "freeTrial": bool(trial),
+                    "type": None,
+                    "freeTrial": True,
                 })
-                return
-            try:
-                ensure_local_mp3(song_id, filename, url, _int(entry.get("size"), 0))
-            except Exception as exc:
+            else:
                 # 冷缓存/网络波动导致的临时失败，不写入不可播放名单，避免清空缓存后误杀大量歌曲
-                self._json(502, {"code": 502, "msg": f"电脑端缓存失败: {exc}"})
-                return
+                self._json(502, {"code": 502, "msg": err})
+            return
+        # PC 端后台补齐该曲的 trim 元数据，手机端下次请求即可命中
+        schedule_trim(song_id, target)
         STORE.unmark_bad(song_id)
         size = target.stat().st_size
         range_header = self.headers.get("Range", "")
