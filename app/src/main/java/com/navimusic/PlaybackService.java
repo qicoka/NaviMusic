@@ -733,8 +733,11 @@ public class PlaybackService extends Service {
                 return;
             }
         } else {
-            synchronized (badIds) { badIds.add(s.id); }
-            markBadOnAgent(s, reason);
+            // 连接/MediaPlayer 建立类异常不永久拉黑，仅跳曲重试
+            if (!reason.startsWith("无法连接音频源")) {
+                synchronized (badIds) { badIds.add(s.id); }
+                markBadOnAgent(s, reason);
+            }
             if (skipStreak >= queue.size()) {
                 notifyError("连续多曲播放异常，已暂停，请在 PC Agent 重检");
                 saveState();
@@ -847,7 +850,8 @@ public class PlaybackService extends Service {
         } catch (Exception e) {
             Api.log((s.isLocal() ? "local play failed: " : "stream play failed: ")
                     + url + " · " + e.getMessage());
-            handlePlaybackFailure(gen, s, "无法连接音频源: " + e.getMessage(), false, false);
+            // 流建立失败多为网络/MediaPlayer 状态异常，不能当作歌曲不可播放永久拉黑
+            handlePlaybackFailure(gen, s, "无法连接音频源: " + e.getMessage(), false, !s.isLocal());
         }
     }
 
