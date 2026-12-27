@@ -177,7 +177,8 @@ class Store:
 
     def mark_bad(self, song_id: str, name: str = "", artist: str = "", reason: str = "") -> None:
         sid = str(song_id or "").strip()
-        if not sid:
+        # 网络/播放器建立流失败属于临时故障，不计入歌曲不可播放名单
+        if not sid or str(reason or "").startswith(("无法连接音频源", "播放异常")):
             return
         with self.bad_lock:
             old = self.bad.get(sid, {})
