@@ -1,6 +1,8 @@
 package com.navimusic;
 
 import android.content.Intent;
+import android.content.pm.PackageInfo;
+import android.os.Build;
 import android.os.Bundle;
 import android.widget.ArrayAdapter;
 import android.widget.Button;
@@ -25,6 +27,7 @@ public class SettingsActivity extends android.app.Activity {
     private TextView sleepValueText;
     private Spinner eqSpinner;
     private TextView statusText;
+    private TextView versionText;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -42,6 +45,8 @@ public class SettingsActivity extends android.app.Activity {
         sleepValueText = findViewById(R.id.sleepValueText);
         eqSpinner = findViewById(R.id.eqSpinner);
         statusText = findViewById(R.id.statusText);
+        versionText = findViewById(R.id.versionText);
+        versionText.setText(appVersion());
 
         apiInput.setText(Prefs.baseUrl(this));
         tokenInput.setText(Prefs.token(this));
@@ -136,6 +141,17 @@ public class SettingsActivity extends android.app.Activity {
             save();
             startActivity(new Intent(this, CategoryActivity.class));
         });
+    }
+
+    @SuppressWarnings("deprecation")
+    private String appVersion() {
+        try {
+            PackageInfo info = getPackageManager().getPackageInfo(getPackageName(), 0);
+            long code = Build.VERSION.SDK_INT >= 28 ? info.getLongVersionCode() : info.versionCode;
+            return "NaviMusic " + info.versionName + "（versionCode " + code + "）";
+        } catch (Exception e) {
+            return "NaviMusic";
+        }
     }
 
     private void updateSleepLabel() {
