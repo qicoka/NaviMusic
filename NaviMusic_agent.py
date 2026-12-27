@@ -3,7 +3,7 @@
 监听 *:30488，向 Android APK 提供带登录态的 /car/* 接口，并透明转发其余
 30488 路由到本机 AlgerMusicPlayer 内嵌 API（默认 30489）。
 所有网易登录 cookie 只保存在本机，不下发给 APK。
-GUI 显示近 30 天每日流量（API 与音频分开统计）。
+GUI 显示近 30 天每日流量（云端流量与 PC 缓存流量分开统计）。
 """
 
 from __future__ import annotations
@@ -83,10 +83,26 @@ class Store:
                 api_up INTEGER NOT NULL DEFAULT 0,
                 api_down INTEGER NOT NULL DEFAULT 0,
                 audio_down INTEGER NOT NULL DEFAULT 0,
-                requests INTEGER NOT NULL DEFAULT 0
+                requests INTEGER NOT NULL DEFAULT 0,
+                cloud_up INTEGER NOT NULL DEFAULT 0,
+                cloud_down INTEGER NOT NULL DEFAULT 0,
+                cache_down INTEGER NOT NULL DEFAULT 0
             )"""
         )
+        # 兼容旧库：补充拆分字段，并把历史统计按来源映射（API→云端，音频→PC 缓存）
+        cols = {r[1] for r in self.db.execute("PRAGMA table_info(daily)")}
+        migrated = False
+        for col in ("cloud_up", "cloud_down", "cache_down"):
+            if col not in cols:
+                self.db.execute(f"ALTER TABLE daily ADD COLUMN {col} INTEGER NOT NULL DEFAULT 0")
+                migrated = True
         self.db.commit()
+        if migrated:
+            self.db.execute(
+                """UPDATE daily SET cloud_up = api_up, cloud_down = api_down, cache_down = audio_down
+                   WHERE cloud_up = 0 AND cloud_down = 0 AND cache_down = 0"""
+            )
+            self.db.commit()
         self.prune()
 
     @staticmethod
@@ -198,27 +214,38 @@ class Store:
             self.db.execute("DELETE FROM daily WHERE day < ?", (cutoff,))
             self.db.commit()
 
-    def record(self, api_up: int, api_down: int, audio_down: int, requests: int = 1) -> None:
+    def _add(self, **fields: int) -> None:
+        fields = {k: max(0, int(v)) for k, v in fields.items() if v}
+        if not fields:
+            return
         day = datetime.now().date().isoformat()
+        cols = list(fields)
+        sql = (
+            f"INSERT INTO daily (day, {', '.join(cols)}) VALUES (?, {', '.join('?' for _ in cols)}) "
+            "ON CONFLICT(day) DO UPDATE SET "
+            + ", ".join(f"{c} = {c} + excluded.{c}" for c in cols)
+        )
         with self.db_lock:
-            self.db.execute(
-                """INSERT INTO daily (day, api_up, api_down, audio_down, requests)
-                   VALUES (?, ?, ?, ?, 1)
-                   ON CONFLICT(day) DO UPDATE SET
-                     api_up = api_up + excluded.api_up,
-                     api_down = api_down + excluded.api_down,
-                     audio_down = audio_down + excluded.audio_down,
-                     requests = requests + excluded.requests""",
-                (day, api_up, api_down, audio_down),
-            )
+            self.db.execute(sql, (day, *fields.values()))
             self.db.commit()
         self.prune()
+
+    def record(self, api_up: int, api_down: int, audio_down: int, requests: int = 1) -> None:
+        self._add(api_up=api_up, api_down=api_down, audio_down=audio_down, requests=requests)
+
+    def record_cloud(self, up: int, down: int) -> None:
+        """记录 PC Agent 与云端/上游之间的真实流量（MP3/封面下载、云端 API）。"""
+        self._add(api_up=up, api_down=down, cloud_up=up, cloud_down=down)
+
+    def record_cache(self, down: int) -> None:
+        """记录 PC 缓存文件直接回传给手机的流量（已缓存 MP3/封面）。"""
+        self._add(audio_down=down, cache_down=down)
 
     def stats(self) -> list[dict]:
         cutoff = (datetime.now().date() - timedelta(days=MAX_DAYS - 1)).isoformat()
         with self.db_lock:
             rows = self.db.execute(
-                """SELECT day, api_up, api_down, audio_down, requests
+                """SELECT day, api_up, api_down, audio_down, requests, cloud_up, cloud_down, cache_down
                    FROM daily WHERE day >= ? ORDER BY day DESC""",
                 (cutoff,),
             ).fetchall()
@@ -229,7 +256,11 @@ class Store:
                 "api_down": r[2],
                 "audio_down": r[3],
                 "requests": r[4],
-                "total": r[1] + r[2] + r[3],
+                "cloud_up": r[5],
+                "cloud_down": r[6],
+                "cloud_total": r[5] + r[6],
+                "cache_down": r[7],
+                "total": r[5] + r[6] + r[7],
             }
             for r in rows
         ]
@@ -261,11 +292,16 @@ def upstream_call(
         q["cookie"] = effective_cookie
         url = f"http://127.0.0.1:{upstream_port()}{path}?{urllib.parse.urlencode(q)}"
     req = urllib.request.Request(url, data=body, headers=headers, method=method)
+    req_up = len(url) + len(body or b"") + sum(len(k) + len(v) for k, v in headers.items())
     try:
         with urllib.request.urlopen(req, timeout=UPSTREAM_TIMEOUT) as resp:
-            return resp.status, dict(resp.headers), resp.read()
+            raw = resp.read()
+            STORE.record_cloud(req_up, len(raw))
+            return resp.status, dict(resp.headers), raw
     except urllib.error.HTTPError as exc:
-        return exc.code, dict(exc.headers), exc.read()
+        raw = exc.read()
+        STORE.record_cloud(req_up, len(raw))
+        return exc.code, dict(exc.headers), raw
 
 
 def upstream_json(path: str, params: dict | None = None, cookie: str | None = None) -> dict:
@@ -537,6 +573,7 @@ def ensure_local_mp3(song_id: str, filename: str, url: str, expected_size: int =
             raise ValueError(f"文件大小异常: {total} / {expected_size}")
         if not is_mp3_bytes(part.read_bytes()[:8192]):
             raise ValueError("返回内容不是 MP3 帧")
+        STORE.record_cloud(len(url) + 120, total)
         enrich_mp3_tags(part, song_id, get_song_meta(song_id))
         os.replace(part, target)
         return target
@@ -640,7 +677,7 @@ class AgentHandler(BaseHTTPRequestHandler):
         self.end_headers()
         if self.command != "HEAD":
             self.wfile.write(raw)
-        STORE.record(0, len(raw), 0)
+        STORE.record(0, 0, 0)
 
     def _authorized(self) -> bool:
         token = STORE.config.get("token", "")
@@ -738,12 +775,9 @@ class AgentHandler(BaseHTTPRequestHandler):
                     self.wfile.write(chunk)
                     down += len(chunk)
             conn.close()
-            self._count(req_up, down)
+            STORE.record_cloud(req_up, down)
         except (OSError, http.client.HTTPException) as exc:
             self._json(502, {"code": 502, "msg": f"无法连接本机 AlgerMusicPlayer ({upstream_port()}): {exc}"})
-
-    def _count(self, up: int, down: int, audio: int = 0) -> None:
-        STORE.record(up, max(0, down - audio), audio)
 
     def _handle_car(self, parts: urllib.parse.SplitResult) -> None:
         q = {k: v for k, v in urllib.parse.parse_qsl(parts.query, keep_blank_values=True)}
@@ -759,6 +793,8 @@ class AgentHandler(BaseHTTPRequestHandler):
                 "quality": STORE.config["quality"],
                 "days": MAX_DAYS,
                 "today": sum((d["total"] for d in STORE.stats() if d["day"] == datetime.now().date().isoformat()), 0),
+                "cloud_today": sum((d["cloud_total"] for d in STORE.stats() if d["day"] == datetime.now().date().isoformat()), 0),
+                "cache_today": sum((d["cache_down"] for d in STORE.stats() if d["day"] == datetime.now().date().isoformat()), 0),
             })
             return
         if path == "/car/login/qr/key":
@@ -1078,7 +1114,7 @@ class AgentHandler(BaseHTTPRequestHandler):
                     self.wfile.write(chunk)
                     sent += len(chunk)
                     remaining -= len(chunk)
-        self._count(0, 0, sent + len(range_header))
+        STORE.record_cache(sent + len(range_header))
 
     def _car_cover(self, q: dict) -> None:
         """封面优先级：MP3 内嵌 ID3 APIC → 上游 al.picUrl 代抓缓存 → 404（APK 用渐变红黑）。"""
@@ -1105,7 +1141,7 @@ class AgentHandler(BaseHTTPRequestHandler):
         self.end_headers()
         if self.command != "HEAD":
             self.wfile.write(data)
-        STORE.record(0, len(data), 0)
+        STORE.record_cache(len(data))
 
 
 _COVER_CACHE: dict[str, tuple[int, int, bytes, str]] = {}
@@ -1284,6 +1320,7 @@ def fetch_remote_cover(song_id: str, meta: dict) -> tuple[bytes, str] | None:
         mime = _detect_image_mime(data)
         if not mime or len(data) < 100:
             return None
+        STORE.record_cloud(len(url) + 80, len(data))
         cover_dir.mkdir(parents=True, exist_ok=True)
         tmp = cover_dir / (safe_id + ".jpg.tmp")
         tmp.write_bytes(data)
@@ -1378,30 +1415,31 @@ class AgentGUI:
 
         summary = ttk.Frame(self.root, padding=(12, 0))
         summary.pack(fill="x")
-        self.today_var = tk.StringVar(value="今日 0 MB")
-        self.total_var = tk.StringVar(value="近 30 天 0 MB")
-        self.audio_var = tk.StringVar(value="音频 0 MB")
+        self.today_var = tk.StringVar(value="今日 云端 0 MB / PC 缓存 0 MB")
+        self.total_var = tk.StringVar(value="近 30 天 云端 0 MB / PC 缓存 0 MB")
+        self.audio_var = tk.StringVar(value="云端上行 0 MB")
         ttk.Label(summary, textvariable=self.today_var, font=("Microsoft YaHei", 12, "bold")).pack(side="left", padx=(0, 24))
         ttk.Label(summary, textvariable=self.total_var, font=("Microsoft YaHei", 12)).pack(side="left", padx=(0, 24))
         ttk.Label(summary, textvariable=self.audio_var, font=("Microsoft YaHei", 12)).pack(side="left")
 
-        chart_frame = ttk.LabelFrame(self.root, text="近 30 天每日流量（琥珀 = 音频，蓝色 = API）", padding=8)
+        chart_frame = ttk.LabelFrame(self.root, text="近 30 天每日流量（蓝色 = 云端流量，琥珀 = PC 缓存流量）", padding=8)
         chart_frame.pack(fill="both", expand=True, padx=12, pady=8)
         self.canvas = tk.Canvas(chart_frame, bg="#0F1620", highlightthickness=0)
         self.canvas.pack(fill="both", expand=True)
 
-        table_frame = ttk.LabelFrame(self.root, text="每日明细（最多 30 天）", padding=6)
+        table_frame = ttk.LabelFrame(self.root, text="每日明细（云端流量与 PC 缓存流量分开，最多 30 天）", padding=6)
         table_frame.pack(fill="x", padx=12, pady=(0, 8))
-        cols = ("day", "api_down", "audio_down", "api_up", "requests", "total")
+        cols = ("day", "cloud_down", "cloud_up", "cloud_total", "cache_down", "total", "requests")
         self.tree = ttk.Treeview(table_frame, columns=cols, show="headings", height=5)
         headings = {
-            "day": "日期", "api_down": "API 下行", "audio_down": "音频下行",
-            "api_up": "上行", "requests": "请求数", "total": "合计",
+            "day": "日期", "cloud_down": "云端下行", "cloud_up": "云端上行",
+            "cloud_total": "云端合计", "cache_down": "PC 缓存",
+            "total": "总流量", "requests": "请求数",
         }
         for c in cols:
             self.tree.heading(c, text=headings[c])
-            self.tree.column(c, width=120, anchor="center")
-        self.tree.column("day", width=130)
+            self.tree.column(c, width=110, anchor="center")
+        self.tree.column("day", width=120)
         sb = ttk.Scrollbar(table_frame, orient="vertical", command=self.tree.yview)
         self.tree.configure(yscrollcommand=sb.set)
         self.tree.pack(side="left", fill="both", expand=True)
@@ -1454,9 +1492,13 @@ class AgentGUI:
         by_day = {d["day"]: d for d in stats}
         today = datetime.now().date().isoformat()
         today_row = by_day.get(today, {})
-        self.today_var.set(f"今日 {fmt_size(today_row.get('total', 0))}（音频 {fmt_size(today_row.get('audio_down', 0))}）")
-        self.total_var.set(f"近 30 天合计 {fmt_size(sum(d['total'] for d in stats))}")
-        self.audio_var.set(f"音频累计 {fmt_size(sum(d['audio_down'] for d in stats))}")
+        self.today_var.set(
+            f"今日 云端 {fmt_size(today_row.get('cloud_total', 0))} / PC 缓存 {fmt_size(today_row.get('cache_down', 0))}"
+        )
+        self.total_var.set(
+            f"近 30 天 云端 {fmt_size(sum(d['cloud_total'] for d in stats))} / PC 缓存 {fmt_size(sum(d['cache_down'] for d in stats))}"
+        )
+        self.audio_var.set(f"云端上行累计 {fmt_size(sum(d['cloud_up'] for d in stats))}")
         self.status_var.set(
             f"监听 {STORE.config['listen_host']}:{STORE.config['listen_port']}  →  "
             f"AlgerMusicPlayer 127.0.0.1:{upstream_port()}  ｜  "
@@ -1466,8 +1508,9 @@ class AgentGUI:
         self.tree.delete(*self.tree.get_children())
         for d in stats:
             self.tree.insert("", "end", values=(
-                d["day"], fmt_size(d["api_down"]), fmt_size(d["audio_down"]),
-                fmt_size(d["api_up"]), d["requests"], fmt_size(d["total"]),
+                d["day"], fmt_size(d["cloud_down"]), fmt_size(d["cloud_up"]),
+                fmt_size(d["cloud_total"]), fmt_size(d["cache_down"]),
+                fmt_size(d["total"]), d["requests"],
             ))
         bad = STORE.bad_items()
         self.bad_count_var.set(f"共 {len(bad)} 首不可播放")
@@ -1505,34 +1548,35 @@ class AgentGUI:
         h = max(180, c.winfo_height())
         by_day = {d["day"]: d for d in stats}
         days = [(datetime.now().date() - timedelta(days=i)).isoformat() for i in range(MAX_DAYS - 1, -1, -1)]
-        values = [by_day.get(day, {"api_down": 0, "audio_down": 0, "api_up": 0}) for day in days]
-        totals = [v["api_down"] + v["audio_down"] + v["api_up"] for v in values]
-        peak = max(totals + [1])
+        values = [by_day.get(day, {"cloud_total": 0, "cache_down": 0}) for day in days]
+        peak = max([max(v["cloud_total"], v["cache_down"]) for v in values] + [1])
         step = 10 ** max(0, len(str(int(peak))) - 1)
         ymax = ((int(peak) // step) + 1) * step
-        left, right, top, bottom = 56, 16, 22, 34
+        left, right, top, bottom = 56, 16, 30, 34
         plot_h = max(40, h - top - bottom)
         plot_w = max(60, w - left - right)
         for i in range(5):
             y = bottom + plot_h - plot_h * i / 4
             c.create_line(left, y, w - right, y, fill="#243444")
             c.create_text(left - 8, y, text=fmt_size(ymax * i / 4), anchor="e", fill="#8EA1B8", font=("Microsoft YaHei", 9))
-        bw = max(3, plot_w / MAX_DAYS - 4)
+        slot = plot_w / MAX_DAYS
+        bw = max(2, (slot - 4) / 2)
         for idx, (day, v) in enumerate(zip(days, values)):
-            x = left + idx * (plot_w / MAX_DAYS) + 2
+            x = left + idx * slot + 2
             base = bottom + plot_h
-            audio_h = plot_h * v["audio_down"] / ymax
-            api_h = plot_h * v["api_down"] / ymax
-            up_h = plot_h * v["api_up"] / ymax
-            if audio_h > 0:
-                c.create_rectangle(x, base - audio_h, x + bw, base, fill="#FFC24A", outline="")
-            if api_h > 0:
-                c.create_rectangle(x, base - audio_h - api_h, x + bw, base - audio_h, fill="#4F9EE8", outline="")
-            if up_h > 0:
-                c.create_rectangle(x, base - audio_h - api_h - up_h, x + bw, base - audio_h - api_h, fill="#5D7A9C", outline="")
+            cloud_h = plot_h * v["cloud_total"] / ymax
+            cache_h = plot_h * v["cache_down"] / ymax
+            if cloud_h > 0:
+                c.create_rectangle(x, base - cloud_h, x + bw, base, fill="#4F9EE8", outline="")
+            if cache_h > 0:
+                c.create_rectangle(x + bw + 1, base - cache_h, x + bw * 2 + 1, base, fill="#FFC24A", outline="")
             if idx % 5 == 0 or idx == MAX_DAYS - 1:
-                c.create_text(x + bw / 2, bottom + 14, text=day[5:], anchor="n", fill="#8EA1B8", font=("Microsoft YaHei", 8))
-        c.create_text(left, 8, text=f"峰值 {fmt_size(ymax)} / 天", anchor="nw", fill="#B7C5D8", font=("Microsoft YaHei", 9))
+                c.create_text(x + bw, bottom + 14, text=day[5:], anchor="n", fill="#8EA1B8", font=("Microsoft YaHei", 8))
+        c.create_text(left, 6, text=f"峰值 {fmt_size(ymax)} / 天", anchor="nw", fill="#B7C5D8", font=("Microsoft YaHei", 9))
+        c.create_rectangle(w - 246, 6, w - 234, 18, fill="#4F9EE8", outline="")
+        c.create_text(w - 230, 6, text="云端", anchor="nw", fill="#B7C5D8", font=("Microsoft YaHei", 9))
+        c.create_rectangle(w - 170, 6, w - 158, 18, fill="#FFC24A", outline="")
+        c.create_text(w - 154, 6, text="PC 缓存", anchor="nw", fill="#B7C5D8", font=("Microsoft YaHei", 9))
 
     def import_desktop_login(self) -> None:
         if auto_import_desktop_cookie():

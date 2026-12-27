@@ -1,4 +1,4 @@
-# NaviMusic 1.23
+# NaviMusic 1.24
 
 车载极简音乐播放器，面向 Android 7.0（minSdk 24）及以上，配合手机支架与地图分屏使用。应用显示名与包名统一为 `NaviMusic` / `com.navimusic`，本地 PC 服务、缓存目录与数据库均以 `NaviMusic` 命名。
 
@@ -6,10 +6,11 @@ NaviMusic 由两部分组成：手机端 APK 只保存访问 Token、播放状�
 
 ## 版本与提交规则
 
-当前版本 `1.23`（`versionCode 24`）。此后每次代码修改，`versionName` 递增 `0.01`（如 `1.24`、`1.25`），`versionCode` 加 1，更新 APK 文件名 `NaviMusic-<版本>.apk`，然后提交并推送 GitHub，并在 Releases 发布对应 APK 附件，提交信息写明变更点。README 的版本记录同步更新。
+当前版本 `1.24`（`versionCode 25`）。此后每次代码修改，`versionName` 递增 `0.01`（如 `1.25`、`1.26`），`versionCode` 加 1，更新 APK 文件名 `NaviMusic-<版本>.apk`，然后提交并推送 GitHub，并在 Releases 发布对应 APK 附件，提交信息写明变更点。README 的版本记录同步更新。
 
 | 版本 | 说明 |
 |---|---|
+| 1.24 | PC Agent 每日流量改为「云端流量」与「PC 缓存流量」分开统计与显示：云端记录 MP3/封面下载与云端 API 的真实上下行，缓存记录 PC 本地缓存文件回传手机的字节；图表按日并列双柱，每日明细拆分为云端下行/上行/合计与 PC 缓存列，旧库自动迁移 |
 | 1.23 | 设置页新增「版本信息」分组，自动读取 APK 的 `versionName` 与 `versionCode` 显示当前版本 |
 | 1.22 | 修复频繁误报「服务器连接失败」：PC Agent 响应统一 `Connection: close` 并忽略客户端切歌断连异常，消除 keep-alive 陈旧连接被复用的问题；App 增加播放代际校验避免切歌残留回调串扰，仅 IO/超时类 MediaPlayer 错误归为连接失败，并对错误提示做 4 秒节流；修复 1.21 清空缓存后的后遗症——冷缓存重建遇网络波动时 HTTP 502 被误判为「服务器连接失败」且把歌曲永久拉黑，现改为跳过该曲不拉黑，并清理历史「缓存失败」误标记录 |
 | 1.21 | 下载 MP3 命名统一改为「歌曲名 - 作者.mp3」（PC 端与手机端一致），清空历史旧命名 MP3；PC 端用纯标准库 ID3v2.3 写入补全标签（标题、艺术家、专辑、专辑艺术家、曲目号、年份、流派、版权、USLT 歌词、APIC 封面），手机端保存时用 `Mp3Tagger` 写入标题/艺术家/唱片集/歌词/封面，并在 `/car/stream` 增加 `X-NaviMusic-Album` 响应头传递唱片集信息 |
@@ -45,7 +46,7 @@ NaviMusic 由两部分组成：手机端 APK 只保存访问 Token、播放状�
 
 | 文件 | 作用 |
 |---|---|
-| `NaviMusic-1.23.apk` | 手机端安装包（版本 1.23，亦发布在 GitHub Releases） |
+| `NaviMusic-1.24.apk` | 手机端安装包（版本 1.24，亦发布在 GitHub Releases） |
 | `app/` | Android 工程源码（Java、布局、矢量图标、Manifest） |
 | `NaviMusic_agent.py` | PC 端常驻 Agent，监听 `*:30488`，提供 `/car/*`、30 天流量 GUI、不可播放列表与重检 |
 | `NaviMusic_config.json` | Agent 本地配置（Token、Cookie、上游端口、音质、缓存目录；含登录态，已加入 `.gitignore`） |
@@ -77,7 +78,7 @@ pythonw NaviMusic_agent.py
 
 默认不弹出命令行窗口，只显示「NaviMusic PC Agent · 监听 *:30488」GUI；如需查看实时请求日志，改用 `python NaviMusic_agent.py --console`。首次启动会自动从 `%APPDATA%\AlgerMusicPlayer\Local Storage\leveldb` 读取 `MUSIC_U` 与 `__csrf`；若未登录，可在 GUI 点「读取桌面登录」或「二维码登录」。Token 位于本机 `NaviMusic_config.json` 的 `token` 字段，只填到 APK，不要把 Cookie 填进 APK，也不要把真实 Token 写进公开文档或提交到仓库。
 
-GUI 包含近 30 天每日流量图（API 与音频分开统计）、近 30 天合计、音频累计、上游端口/音质设置，以及「不可播放列表」Treeview、重检不可播放列表、清空列表按钮。点击「重检不可播放列表」会逐首重新探测并缓存，恢复后自动从黑名单移出。
+GUI 包含近 30 天每日流量图（云端流量与 PC 缓存流量并列双柱）、每日明细分列显示云端下行/上行/合计与 PC 缓存、近 30 天云端与缓存分别合计、云端上行累计、上游端口/音质设置，以及「不可播放列表」Treeview、重检不可播放列表、清空列表按钮。点击「重检不可播放列表」会逐首重新探测并缓存，恢复后自动从黑名单移出。
 
 ### 3. 网络与端口转发
 
@@ -85,7 +86,7 @@ GUI 包含近 30 天每日流量图（API 与音频分开统计）、近 30 天�
 
 ### 4. 手机安装与设置
 
-从 GitHub Releases 下载 `NaviMusic-1.23.apk`（或使用本仓库同名文件）安装，包名 `com.navimusic`。首次安装若提示 `INSTALL_FAILED_USER_RESTRICTED`，在小米手机「设置 → 开发者选项 → USB 安装（通过 USB 安装应用）」开启并在弹窗点允许；其他品牌需允许「安装未知应用」。
+从 GitHub Releases 下载 `NaviMusic-1.24.apk`（或使用本仓库同名文件）安装，包名 `com.navimusic`。首次安装若提示 `INSTALL_FAILED_USER_RESTRICTED`，在小米手机「设置 → 开发者选项 → USB 安装（通过 USB 安装应用）」开启并在弹窗点允许；其他品牌需允许「安装未知应用」。
 
 打开 NaviMusic → 右上角齿轮进入设置：
 
