@@ -1,4 +1,4 @@
-# NaviMusic 1.31
+# NaviMusic 1.32
 
 车载极简音乐播放器，面向 Android 7.0（minSdk 24）及以上，配合手机支架与地图分屏使用。应用显示名与包名统一为 `NaviMusic` / `com.navimusic`，本地 PC 服务、缓存目录与数据库均以 `NaviMusic` 命名。
 
@@ -6,10 +6,11 @@ NaviMusic 由两部分组成：手机端 APK 只保存访问 Token、播放状�
 
 ## 版本与提交规则
 
-当前版本 `1.31`（`versionCode 32`）。此后每次代码修改，`versionName` 递增 `0.01`（如 `1.32`、`1.33`），`versionCode` 加 1，更新 APK 文件名 `NaviMusic-<版本>.apk`，然后提交并推送 GitHub，并在 Releases 发布对应 APK 附件，提交信息写明变更点。README 的版本记录同步更新。
+当前版本 `1.32`（`versionCode 33`）。此后每次代码修改，`versionName` 递增 `0.01`（如 `1.33`、`1.34`），`versionCode` 加 1，更新 APK 文件名 `NaviMusic-<版本>.apk`，然后提交并推送 GitHub，并在 Releases 发布对应 APK 附件，提交信息写明变更点。README 的版本记录同步更新。
 
 | 版本 | 说明 |
 |---|---|
+| 1.32 | 加固乱序模式下的无缝预载：切换播放模式时立即作废旧预载并按新模式重排；预载选歌改为逐个 HEAD 预检并跳过 VIP/无完整音源歌曲（真 422 加入不可播放名单），网络/冷缓存故障则停止预载并回退常规切歌 |
 | 1.31 | 重做 EQ 预设曲线：按常见 Android/高通 offload 5 段均衡器实际中心频率（约 75/290/1120/2850/10000 Hz）用对数频率插值，并把各预设增益从 ±1~3 dB 提升到 ±2~8 dB，切换可听；新增 `EqPresets` 应用日志便于核对实际频带与增益，`applyEq` 增加音频会话有效性判断 |
 | 1.30 | 歌单页与歌曲列表页标题右侧新增「刷新」按钮：绕过 PC Agent 缓存（我的歌单 10 分钟、歌单歌曲/每日推荐/心动模式 30 分钟、点播榜 1 小时）重新拉取网易云最新数据；Agent 各 `/car/*` 接口支持 `force=1` 跳过并覆盖缓存 |
 | 1.29 | 歌单页顶部新增并置顶「每日推荐」「心动模式」两个入口：每日推荐来自网易云 `/recommend/songs` 的 `dailySongs`，心动模式来自 `/playmode/intelligence/list`（以我喜欢歌单与首曲为种子），PC Agent 新增 `/car/daily_recommend`、`/car/intelligence_songs` 并缓存 30 分钟，点击可播放全部或单曲 |
@@ -53,7 +54,7 @@ NaviMusic 由两部分组成：手机端 APK 只保存访问 Token、播放状�
 
 | 文件 | 作用 |
 |---|---|
-| `NaviMusic-1.31.apk` | 手机端安装包（版本 1.31，亦发布在 GitHub Releases） |
+| `NaviMusic-1.32.apk` | 手机端安装包（版本 1.32，亦发布在 GitHub Releases） |
 | `app/` | Android 工程源码（Java、布局、矢量图标、Manifest） |
 | `NaviMusic_agent.py` | PC 端常驻 Agent，监听 `*:30488`，提供 `/car/*`、30 天流量 GUI、不可播放列表与重检 |
 | `NaviMusic_config.json` | Agent 本地配置（Token、Cookie、上游端口、音质、缓存目录；含登录态，已加入 `.gitignore`） |
@@ -93,7 +94,7 @@ GUI 包含近 30 天每日流量图（云端流量与 PC 缓存流量并列双�
 
 ### 4. 手机安装与设置
 
-从 GitHub Releases 下载 `NaviMusic-1.31.apk`（或使用本仓库同名文件）安装，包名 `com.navimusic`。首次安装若提示 `INSTALL_FAILED_USER_RESTRICTED`，在小米手机「设置 → 开发者选项 → USB 安装（通过 USB 安装应用）」开启并在弹窗点允许；其他品牌需允许「安装未知应用」。
+从 GitHub Releases 下载 `NaviMusic-1.32.apk`（或使用本仓库同名文件）安装，包名 `com.navimusic`。首次安装若提示 `INSTALL_FAILED_USER_RESTRICTED`，在小米手机「设置 → 开发者选项 → USB 安装（通过 USB 安装应用）」开启并在弹窗点允许；其他品牌需允许「安装未知应用」。
 
 打开 NaviMusic → 右上角齿轮进入设置：
 

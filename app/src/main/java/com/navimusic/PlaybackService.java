@@ -605,6 +605,9 @@ public class PlaybackService extends Service {
     public void setPlayMode(int mode) {
         Prefs.playMode(this, mode);
         refreshBadIds();
+        // 播放模式改变时作废旧模式下已选好的预载歌曲，按新模式重新安排
+        cancelGapless();
+        if (Prefs.gapless(this)) scheduleGapless(playGeneration, current());
     }
 
     public void next() {
@@ -785,6 +788,35 @@ public class PlaybackService extends Service {
         main.postDelayed(watchdog, timeoutMs);
     }
 
+    private static final class PrecheckResult {
+        String reason;
+        boolean authError;
+        boolean connectionError;
+        boolean cacheError;
+    }
+
+    /** HEAD 预检在线音频是否可播，返回原因与错误分类；本地歌曲直接返回无错误。 */
+    private PrecheckResult precheckAudio(Song s, String url) {
+        PrecheckResult r = new PrecheckResult();
+        if (s.isLocal()) return r;
+        try (Response resp = Api.clientForSave(this).newCall(
+                new Request.Builder().url(url).head().build()).execute()) {
+            String ct = resp.header("Content-Type", "");
+            if (!resp.isSuccessful() || ct == null || !ct.contains("audio")) {
+                String body = resp.body() == null ? "" : resp.body().string();
+                r.reason = describeAudioError(resp.code(), body);
+                r.authError = resp.code() == 401;
+                // 502 是电脑端重新缓存 MP3 失败（清空缓存后的冷启动高发），不是服务器断连，也不应把歌曲拉黑
+                r.cacheError = resp.code() == 502;
+                r.connectionError = resp.code() >= 500 && !r.cacheError;
+            }
+        } catch (Exception e) {
+            r.reason = "无法连接音频源: " + e.getMessage();
+            r.connectionError = true;
+        }
+        return r;
+    }
+
     private void precheckAndPlay(int gen, Song s, String url, int seekMs) {
         if (s.isLocal()) {
             main.post(() -> {
@@ -793,29 +825,11 @@ public class PlaybackService extends Service {
             });
             return;
         }
-        String reason = null;
-        boolean authError = false;
-        boolean connectionError = false;
-        boolean cacheError = false;
-        try (Response resp = Api.clientForSave(this).newCall(
-                new Request.Builder().url(url).head().build()).execute()) {
-            String ct = resp.header("Content-Type", "");
-            if (!resp.isSuccessful() || ct == null || !ct.contains("audio")) {
-                String body = resp.body() == null ? "" : resp.body().string();
-                reason = describeAudioError(resp.code(), body);
-                authError = resp.code() == 401;
-                // 502 是电脑端重新缓存 MP3 失败（清空缓存后的冷启动高发），不是服务器断连，也不应把歌曲拉黑
-                cacheError = resp.code() == 502;
-                connectionError = resp.code() >= 500 && !cacheError;
-            }
-        } catch (Exception e) {
-            reason = "无法连接音频源: " + e.getMessage();
-            connectionError = true;
-        }
-        final String err = reason;
-        final boolean isAuthError = authError;
-        final boolean isConnectionError = connectionError;
-        final boolean isCacheError = cacheError;
+        PrecheckResult pc = precheckAudio(s, url);
+        final String err = pc.reason;
+        final boolean isAuthError = pc.authError;
+        final boolean isConnectionError = pc.connectionError;
+        final boolean isCacheError = pc.cacheError;
         main.post(() -> {
             if (gen != playGeneration || current() == null || !s.id.equals(current().id)) return;
             if (err != null) {
@@ -999,28 +1013,37 @@ public class PlaybackService extends Service {
         } else {
             start = (index + 1) % n;
         }
-        int target = -1;
-        for (int k = 0; k < n; k++) {
-            int i = (start + k) % n;
-            if (i == index) continue;
-            Song cand = queue.get(i);
-            if (cand == null || cand.id.isEmpty()) continue;
-            synchronized (badIds) {
-                if (!badIds.contains(cand.id)) { target = i; break; }
-            }
-        }
-        if (target < 0) return;
-        final int idx = target;
-        final Song raw = queue.get(idx);
-        final Song s = withLocalUri(raw);
-        final String url = streamUrl(s);
+        final int first = start;
         io.execute(() -> {
-            final int[] trim = trimFor(s, url);
-            main.post(() -> {
-                if (gen == playGeneration && playing && player != null) {
-                    prepareNextPlayer(gen, idx, s, url, trim);
+            for (int k = 0; k < n; k++) {
+                final int idx = (first + k) % n;
+                if (idx == index) continue;
+                Song cand = queue.get(idx);
+                if (cand == null || cand.id.isEmpty()) continue;
+                synchronized (badIds) {
+                    if (badIds.contains(cand.id)) continue;
                 }
-            });
+                final Song s = withLocalUri(cand);
+                final String url = streamUrl(s);
+                // 乱序随机挑中的歌先做 HEAD 预检，避免 VIP/无音源歌曲白预载
+                PrecheckResult pc = precheckAudio(s, url);
+                if (pc.reason != null) {
+                    if (!pc.connectionError && !pc.cacheError && !pc.authError) {
+                        synchronized (badIds) { badIds.add(s.id); }
+                        markBadOnAgent(s, pc.reason);
+                    }
+                    // 网络或冷缓存故障时停止继续扫，到点由 promoteNext 回退常规切歌
+                    if (pc.connectionError || pc.cacheError) return;
+                    continue;
+                }
+                final int[] trim = trimFor(s, url);
+                main.post(() -> {
+                    if (gen == playGeneration && playing && player != null) {
+                        prepareNextPlayer(gen, idx, s, url, trim);
+                    }
+                });
+                return;
+            }
         });
     }
 
