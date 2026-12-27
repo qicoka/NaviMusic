@@ -56,7 +56,7 @@ public class ListActivity extends android.app.Activity {
         ((TextView) findViewById(R.id.titleText)).setText(title == null ? "曲库" : title);
         page = getIntent().getIntExtra("page", 1);
 
-        boolean allSongs = "songs".equals(mode);
+        boolean allSongs = "songs".equals(mode) || "daily_recommend".equals(mode) || "intelligence".equals(mode);
         playAllBtn = findViewById(R.id.playAllBtn);
         playAllBtn.setVisibility(allSongs ? View.VISIBLE : View.GONE);
         findViewById(R.id.pagerRow).setVisibility(allSongs ? View.GONE : View.VISIBLE);
@@ -123,6 +123,12 @@ public class ListActivity extends android.app.Activity {
                     case "songs":
                         path = "car/playlist_songs";
                         p.put("id", playlistId);
+                        break;
+                    case "daily_recommend":
+                        path = "car/daily_recommend";
+                        break;
+                    case "intelligence":
+                        path = "car/intelligence_songs";
                         break;
                     default:
                         path = "car/top100";

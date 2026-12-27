@@ -537,6 +537,76 @@ def fetch_playlist_songs(playlist_id: str) -> list[dict]:
     return songs
 
 
+def fetch_daily_recommend() -> list[dict]:
+    """网易云「每日推荐」(/recommend/songs)，缓存 30 分钟。"""
+    with STORE.cache_lock:
+        cached = STORE.cache.setdefault("recommend", {}).get("daily")
+        if cached and time.time() - cached.get("ts", 0) < 1800:
+            return cached["data"]
+    data = upstream_json("/recommend/songs")
+    songs = (data.get("data") or {}).get("dailySongs") or []
+    if not songs:
+        return []
+    with STORE.cache_lock:
+        STORE.cache.setdefault("recommend", {})["daily"] = {
+            "ts": time.time(), "data": songs
+        }
+        STORE.save_cache()
+    return songs
+
+
+def fetch_intelligence_songs(pid: str = "", seed_id: str = "") -> list[dict]:
+    """网易云「心动模式」(/playmode/intelligence/list)：按歌单与种子歌曲生成推荐，缓存 30 分钟。"""
+    uid = str(STORE.config.get("uid", ""))
+    if not uid:
+        acc = upstream_json("/user/account")
+        uid = str((acc.get("profile") or {}).get("userId", ""))
+        if uid:
+            STORE.config["uid"] = uid
+            STORE.save_config()
+    if not pid:
+        _, mine = fetch_my_playlists()
+        liked = next((p["id"] for p in mine if p.get("isLiked")), "")
+        pid = str(liked or uid)
+    if not seed_id:
+        tracks = fetch_playlist_songs(pid)
+        seed_id = str(tracks[0].get("id", "")) if tracks else ""
+        if not seed_id:
+            daily = fetch_daily_recommend()
+            seed_id = str(daily[0].get("id", "")) if daily else ""
+    if not (uid and pid and seed_id):
+        return []
+    key = f"{uid}:{pid}:{seed_id}"
+    with STORE.cache_lock:
+        cached = STORE.cache.setdefault("recommend", {}).get("intelligence")
+        if cached and cached.get("key") == key and time.time() - cached.get("ts", 0) < 1800:
+            return cached["data"]
+    data = upstream_json("/playmode/intelligence/list", {
+        "type": "fromPlayList", "id": seed_id, "pid": pid,
+        "userId": uid, "count": 100,
+    })
+    raw = data.get("data") or []
+    songs: list[dict] = []
+    seen: set[str] = set()
+    for item in raw:
+        if not isinstance(item, dict):
+            continue
+        si = item.get("songInfo") if isinstance(item.get("songInfo"), dict) else item
+        sid = str(si.get("id", ""))
+        if not sid or sid in seen:
+            continue
+        seen.add(sid)
+        songs.append(si)
+    if not songs:
+        return []
+    with STORE.cache_lock:
+        STORE.cache.setdefault("recommend", {})["intelligence"] = {
+            "ts": time.time(), "key": key, "data": songs
+        }
+        STORE.save_cache()
+    return songs
+
+
 def page_slice(items: list, page: int, size: int) -> dict:
     size = max(1, min(100, size))
     total = len(items)
@@ -859,6 +929,20 @@ class AgentHandler(BaseHTTPRequestHandler):
                 self._json(400, {"code": 400, "msg": "缺少 id"})
                 return
             self._json(200, {"code": 200, "items": fetch_playlist_songs(str(pid))})
+            return
+        if path == "/car/daily_recommend":
+            songs = fetch_daily_recommend()
+            self._json(200, {
+                "code": 200, "items": songs, "total": len(songs),
+                "size": max(1, len(songs)), "pages": 1,
+            })
+            return
+        if path == "/car/intelligence_songs":
+            songs = fetch_intelligence_songs(q.get("pid", ""), q.get("id", ""))
+            self._json(200, {
+                "code": 200, "items": songs, "total": len(songs),
+                "size": max(1, len(songs)), "pages": 1,
+            })
             return
         if path == "/car/songs":
             self._car_songs(q)

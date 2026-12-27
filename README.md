@@ -1,4 +1,4 @@
-# NaviMusic 1.28
+# NaviMusic 1.29
 
 车载极简音乐播放器，面向 Android 7.0（minSdk 24）及以上，配合手机支架与地图分屏使用。应用显示名与包名统一为 `NaviMusic` / `com.navimusic`，本地 PC 服务、缓存目录与数据库均以 `NaviMusic` 命名。
 
@@ -6,10 +6,11 @@ NaviMusic 由两部分组成：手机端 APK 只保存访问 Token、播放状�
 
 ## 版本与提交规则
 
-当前版本 `1.28`（`versionCode 29`）。此后每次代码修改，`versionName` 递增 `0.01`（如 `1.29`、`1.30`），`versionCode` 加 1，更新 APK 文件名 `NaviMusic-<版本>.apk`，然后提交并推送 GitHub，并在 Releases 发布对应 APK 附件，提交信息写明变更点。README 的版本记录同步更新。
+当前版本 `1.29`（`versionCode 30`）。此后每次代码修改，`versionName` 递增 `0.01`（如 `1.30`、`1.31`），`versionCode` 加 1，更新 APK 文件名 `NaviMusic-<版本>.apk`，然后提交并推送 GitHub，并在 Releases 发布对应 APK 附件，提交信息写明变更点。README 的版本记录同步更新。
 
 | 版本 | 说明 |
 |---|---|
+| 1.29 | 歌单页顶部新增并置顶「每日推荐」「心动模式」两个入口：每日推荐来自网易云 `/recommend/songs` 的 `dailySongs`，心动模式来自 `/playmode/intelligence/list`（以我喜欢歌单与首曲为种子），PC Agent 新增 `/car/daily_recommend`、`/car/intelligence_songs` 并缓存 30 分钟，点击可播放全部或单曲 |
 | 1.28 | 修复播放队列持久化上限：`Prefs.savePlayback()` 由只保存前 100 首提升为最多 2000 首，「我的喜欢」等 700+ 首歌单重启后不再被截断 |
 | 1.27 | 车机蓝牙歌词：按 AVRCP TITLE 复用方案，把当前歌词行实时写入 `MediaMetadataCompat.METADATA_KEY_TITLE`（歌名写入专辑栏），设置页提供开关；MediaPlayer 加固：释放预载播放器前先解绑 `setNextMediaPlayer(null)`，建立数据源失败时重建 MediaPlayer 并记录异常类型，连续 3 次失败熔断暂停，避免坏实例无限跳曲 |
 | 1.26 | PC Agent 服务端兜底：忽略「无法连接音频源/播放异常」类原因的 `mark_bad`，旧版手机 App 未升级前也不会再批量误拉黑歌曲 |
@@ -50,7 +51,7 @@ NaviMusic 由两部分组成：手机端 APK 只保存访问 Token、播放状�
 
 | 文件 | 作用 |
 |---|---|
-| `NaviMusic-1.28.apk` | 手机端安装包（版本 1.28，亦发布在 GitHub Releases） |
+| `NaviMusic-1.29.apk` | 手机端安装包（版本 1.29，亦发布在 GitHub Releases） |
 | `app/` | Android 工程源码（Java、布局、矢量图标、Manifest） |
 | `NaviMusic_agent.py` | PC 端常驻 Agent，监听 `*:30488`，提供 `/car/*`、30 天流量 GUI、不可播放列表与重检 |
 | `NaviMusic_config.json` | Agent 本地配置（Token、Cookie、上游端口、音质、缓存目录；含登录态，已加入 `.gitignore`） |
@@ -90,7 +91,7 @@ GUI 包含近 30 天每日流量图（云端流量与 PC 缓存流量并列双�
 
 ### 4. 手机安装与设置
 
-从 GitHub Releases 下载 `NaviMusic-1.28.apk`（或使用本仓库同名文件）安装，包名 `com.navimusic`。首次安装若提示 `INSTALL_FAILED_USER_RESTRICTED`，在小米手机「设置 → 开发者选项 → USB 安装（通过 USB 安装应用）」开启并在弹窗点允许；其他品牌需允许「安装未知应用」。
+从 GitHub Releases 下载 `NaviMusic-1.29.apk`（或使用本仓库同名文件）安装，包名 `com.navimusic`。首次安装若提示 `INSTALL_FAILED_USER_RESTRICTED`，在小米手机「设置 → 开发者选项 → USB 安装（通过 USB 安装应用）」开启并在弹窗点允许；其他品牌需允许「安装未知应用」。
 
 打开 NaviMusic → 右上角齿轮进入设置：
 
@@ -108,7 +109,7 @@ GUI 包含近 30 天每日流量图（云端流量与 PC 缓存流量并列双�
 
 主页面为四行结构：第一行歌名与右上角模式/喜欢/设置图标，第二三行歌词，第四行上一曲、播放/暂停、下一曲半透明大按钮与环形播放进度条。与地图分屏时按窗口高度动态切换紧凑/标准布局（高度低于 320dp 隐藏前后歌词行并缩放按钮）；`android:resizeableActivity="true"` 支持 Android 7 原生分屏。设备横屏时自动进入沉浸式全屏，隐藏顶部状态栏与导航栏，播放界面占满屏幕；竖屏时恢复系统栏。
 
-播放模式图标点击依次切换顺序播放、单曲循环、乱序播放，模式即时保存并在 `PlaybackService.next()` / `onCompletionListener` 生效。设置 →「歌单（点播率前 100）」直接列出按 `playCount` 排序的前 100 个歌单（每页 20 条），点任一歌单显示该歌单全部歌曲与顶部「播放全部（N 首）」按钮。
+播放模式图标点击依次切换顺序播放、单曲循环、乱序播放，模式即时保存并在 `PlaybackService.next()` / `onCompletionListener` 生效。设置 →「歌单（点播率前 100）」顶部置顶「每日推荐」（网易云每日推荐歌曲）与「心动模式」（网易云心动模式推荐），下方是「我的歌单（置顶）」的我的喜欢/我收藏的歌单/我创建的歌单，再往下按 `playCount` 顺序列出前 100 个歌单（每页 20 条）；点任一歌曲列表显示全部歌曲与顶部「播放全部（N 首）」按钮。
 
 播放页背景按「MP3 内嵌 ID3v2 APIC/PIC 封面 → 上游歌曲详情 `al.picUrl` 由 PC Agent 代抓并缓存 → 渐变红黑」的顺序选择，图片叠加暗色遮罩保证文字可读。
 
