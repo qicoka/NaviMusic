@@ -304,11 +304,13 @@ public class PlaybackService extends Service {
     private void applyEq() {
         if (player == null) return;
         try {
+            int sessionId = player.getAudioSessionId();
+            if (sessionId <= 0) return;
             if (equalizer != null) {
                 try { equalizer.release(); } catch (Exception ignored) {}
                 equalizer = null;
             }
-            equalizer = new Equalizer(0, player.getAudioSessionId());
+            equalizer = new Equalizer(0, sessionId);
             EqPresets.apply(equalizer, Prefs.eqPreset(this));
         } catch (Exception e) {
             Api.log("equalizer unavailable: " + e.getMessage());

@@ -1,9 +1,12 @@
 package com.navimusic;
 
 import android.media.audiofx.Equalizer;
+import android.util.Log;
 
 public final class EqPresets {
-    private static final double[] FREQ = {60, 150, 230, 400, 910, 1500, 3600, 8000, 14000};
+    private static final String TAG = "EqPresets";
+    /** 对齐常见 Android / 高通 offload 5 段均衡器的中心频率（Hz）。 */
+    private static final double[] ANCHOR_HZ = {75, 290, 1120, 2850, 10000};
 
     public static final String[] NAMES = {
             "关闭",
@@ -17,16 +20,17 @@ public final class EqPresets {
             "柔和夜间"
     };
 
+    /** 每段目标增益（dB），依次对应 ANCHOR_HZ 的 5 个锚点，幅度做到切换可听。 */
     private static final double[][] GAINS = {
-            {0, 0, 0, 0, 0, 0, 0, 0, 0},
-            {0, 0, 0, -1, 0, 1, -2, -1, -1},
-            {0, 1, 2, 1, 2, 1, 0, 0, 0},
-            {1, 2, 3, -1, 0, 0, 0, 0, 0},
-            {-3, -2, -2, -1, 1, 2, 3, 0, 0},
-            {1, 2, 2, 0, 1, 2, 1, 1, 0},
-            {3, 2, -2, -2, 0, 2, 2, 1, 1},
-            {3, 3, -1, -2, 0, 1, 3, 2, 1},
-            {0, 0, 1, 0, 0, 0, -3, -2, -2}
+            {0, 0, 0, 0, 0},
+            {0, -2, 2, 4, 1},
+            {3, 4, 3, 5, 2},
+            {6, 8, 1, -1, 1},
+            {-5, -3, 3, 6, 2},
+            {3, 3, 1, 3, 1},
+            {6, 2, -1, 4, 2},
+            {8, 4, -2, 5, 2},
+            {-2, 0, 1, -4, -5}
     };
 
     private EqPresets() {}
@@ -46,21 +50,31 @@ public final class EqPresets {
         short[] range = eq.getBandLevelRange();
         int minDb = range[0] / 100;
         int maxDb = range[1] / 100;
+        StringBuilder freqs = new StringBuilder();
+        StringBuilder levels = new StringBuilder();
         for (short i = 0; i < bands; i++) {
             double freqHz = eq.getCenterFreq(i) / 1000.0;
             double db = gainAt(freqHz, gains);
             db = Math.max(minDb, Math.min(maxDb, db));
             eq.setBandLevel(i, (short) Math.round(db * 100));
+            if (i > 0) { freqs.append(','); levels.append(','); }
+            freqs.append(Math.round(freqHz));
+            levels.append(Math.round(db));
         }
         eq.setEnabled(idx != 0);
+        Log.i(TAG, "preset=" + name + " enabled=" + (idx != 0)
+                + " range=[" + minDb + "," + maxDb + "]dB"
+                + " centers=[" + freqs + "]Hz applied=[" + levels + "]dB");
     }
 
+    /** 按对数频率在 5 个锚点之间插值，兼容 5 段及更多段的设备。 */
     private static double gainAt(double freqHz, double[] gains) {
-        if (freqHz <= FREQ[0]) return gains[0];
-        if (freqHz >= FREQ[FREQ.length - 1]) return gains[gains.length - 1];
-        for (int i = 1; i < FREQ.length; i++) {
-            if (freqHz <= FREQ[i]) {
-                double t = (freqHz - FREQ[i - 1]) / (FREQ[i] - FREQ[i - 1]);
+        if (freqHz <= ANCHOR_HZ[0]) return gains[0];
+        if (freqHz >= ANCHOR_HZ[ANCHOR_HZ.length - 1]) return gains[gains.length - 1];
+        for (int i = 1; i < ANCHOR_HZ.length; i++) {
+            if (freqHz <= ANCHOR_HZ[i]) {
+                double t = Math.log(freqHz / ANCHOR_HZ[i - 1])
+                        / Math.log(ANCHOR_HZ[i] / ANCHOR_HZ[i - 1]);
                 return gains[i - 1] + t * (gains[i] - gains[i - 1]);
             }
         }
