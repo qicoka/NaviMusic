@@ -103,7 +103,8 @@ public final class Prefs {
     public static void savePlayback(Context c, List<Song> queue, int index, int positionMs) {
         JSONArray arr = new JSONArray();
         if (queue != null) {
-            int n = Math.min(queue.size(), 100);
+            // 保存完整播放队列（如「我的喜欢」700+ 首），避免重启后只剩前 100 首
+            int n = Math.min(queue.size(), 2000);
             for (int i = 0; i < n; i++) {
                 Song s = queue.get(i);
                 if (s == null) continue;
