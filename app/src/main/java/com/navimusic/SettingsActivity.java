@@ -20,6 +20,7 @@ public class SettingsActivity extends android.app.Activity {
     private EditText apiInput;
     private EditText tokenInput;
     private Switch gaplessSwitch;
+    private Switch btLyricsSwitch;
     private Switch autoSave;
     private Switch wifiOnly;
     private Switch sleepSwitch;
@@ -38,6 +39,7 @@ public class SettingsActivity extends android.app.Activity {
         apiInput = findViewById(R.id.apiInput);
         tokenInput = findViewById(R.id.tokenInput);
         gaplessSwitch = findViewById(R.id.gaplessSwitch);
+        btLyricsSwitch = findViewById(R.id.btLyricsSwitch);
         autoSave = findViewById(R.id.autoSaveSwitch);
         wifiOnly = findViewById(R.id.wifiSwitch);
         sleepSwitch = findViewById(R.id.sleepSwitch);
@@ -51,6 +53,7 @@ public class SettingsActivity extends android.app.Activity {
         apiInput.setText(Prefs.baseUrl(this));
         tokenInput.setText(Prefs.token(this));
         gaplessSwitch.setChecked(Prefs.gapless(this));
+        btLyricsSwitch.setChecked(Prefs.btLyrics(this));
         autoSave.setChecked(Prefs.autoSave(this));
         wifiOnly.setChecked(Prefs.wifiOnly(this));
         sleepSwitch.setChecked(Prefs.sleepEnabled(this));
@@ -121,6 +124,11 @@ public class SettingsActivity extends android.app.Activity {
             startService(new Intent(SettingsActivity.this, PlaybackService.class).setAction("gapless_changed"));
             statusText.setText("设置已自动保存");
         });
+        btLyricsSwitch.setOnCheckedChangeListener((btn, checked) -> {
+            Prefs.btLyrics(SettingsActivity.this, checked);
+            startService(new Intent(SettingsActivity.this, PlaybackService.class).setAction("bt_lyrics_changed"));
+            statusText.setText("设置已自动保存");
+        });
 
         findViewById(R.id.testBtn).setOnClickListener(v -> {
             save();
@@ -175,6 +183,7 @@ public class SettingsActivity extends android.app.Activity {
         Prefs.autoSave(this, autoSave.isChecked());
         Prefs.wifiOnly(this, wifiOnly.isChecked());
         Prefs.gapless(this, gaplessSwitch.isChecked());
+        Prefs.btLyrics(this, btLyricsSwitch.isChecked());
         Prefs.eqPreset(this, EqPresets.NAMES[eqSpinner.getSelectedItemPosition()]);
     }
 }

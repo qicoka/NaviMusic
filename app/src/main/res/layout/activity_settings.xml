@@ -203,6 +203,22 @@
                 android:text="扫描并缓存本地 MP3 的头尾静音位置，提前预载下一首，跳过空白与淡出"
                 android:textColor="#6F8199"
                 android:textSize="12sp" />
+
+            <Switch
+                android:id="@+id/btLyricsSwitch"
+                android:layout_width="match_parent"
+                android:layout_height="56dp"
+                android:layout_marginTop="8dp"
+                android:text="@string/bt_lyrics"
+                android:textColor="@color/text_main"
+                android:textSize="15sp" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="蓝牙标准无歌词通道：将当前歌词行写入 AVRCP 歌名字段，车机首行显示字幕并覆盖歌名；歌名仍可在专辑栏查看"
+                android:textColor="#6F8199"
+                android:textSize="12sp" />
         </LinearLayout>
 
         <!-- 本地缓存：自动保存音频与下载网络限制 -->

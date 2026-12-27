@@ -93,6 +93,15 @@ public class PlaybackService extends Service {
     private int nextTrimEndMs = 0;
     private MediaPlayer.OnCompletionListener completionListener;
     private MediaPlayer.OnErrorListener errorListener;
+    private MediaPlayer.OnPreparedListener preparedListener;
+    private int consecutiveSetupFails = 0;
+    private String lastBtTitle = "";
+    private final Runnable btLyricLoop = new Runnable() {
+        @Override public void run() {
+            updateBtLyricTitle();
+            main.postDelayed(this, 300);
+        }
+    };
     private Equalizer equalizer;
     private MediaSessionCompat session;
     private AudioManager audioManager;
@@ -170,17 +179,20 @@ public class PlaybackService extends Service {
         errorListener = (mp, what, extra) -> {
             if (mp != player || activePlaybackGen != playGeneration) return true;
             if (what == MEDIA_ERR_ABORTED) return true;
+            if (what == MediaPlayer.MEDIA_ERROR_SERVER_DIED) {
+                Api.log("media server died: " + what + "/" + extra);
+                recreatePlayer();
+            }
             // 仅 IO/超时归为连接失败；解码类错误按歌曲不可用处理，避免误报「服务器连接失败」
             boolean ioError = extra == -1004 || extra == -110;
             handlePlaybackFailure(playGeneration, current(),
                     "播放异常（" + what + "/" + extra + "）", false, ioError);
             return true;
         };
-        player = new MediaPlayer();
-        player.setAudioStreamType(AudioManager.STREAM_MUSIC);
-        player.setOnPreparedListener(mp -> {
+        preparedListener = mp -> {
             if (activePlaybackGen != playGeneration) return;
             ready = true;
+            consecutiveSetupFails = 0;
             skipStreak = 0;
             cancelWatchdog();
             Song playingSong = current();
@@ -202,7 +214,10 @@ public class PlaybackService extends Service {
                 maybeSaveLocal(s);
                 scheduleGapless(playGeneration, s);
             }
-        });
+        };
+        player = new MediaPlayer();
+        player.setAudioStreamType(AudioManager.STREAM_MUSIC);
+        player.setOnPreparedListener(preparedListener);
         player.setOnCompletionListener(completionListener);
         player.setOnErrorListener(errorListener);
 
@@ -228,6 +243,7 @@ public class PlaybackService extends Service {
         updateSession();
         main.postDelayed(stateSaver, 5000);
         main.postDelayed(sleepChecker, 1000);
+        main.postDelayed(btLyricLoop, 300);
         sleepDeadline = Prefs.sleepDeadline(this);
         loadBadIds();
         io.execute(this::loadLocalSongs);
@@ -267,6 +283,10 @@ public class PlaybackService extends Service {
             if ("gapless_changed".equals(intent.getAction())) {
                 if (Prefs.gapless(this)) scheduleGapless(playGeneration, current());
                 else cancelGapless();
+            }
+            if ("bt_lyrics_changed".equals(intent.getAction())) {
+                lastBtTitle = "";
+                updateBtLyricTitle();
             }
         }
         return START_STICKY;
@@ -849,8 +869,21 @@ public class PlaybackService extends Service {
             player.prepareAsync();
         } catch (Exception e) {
             Api.log((s.isLocal() ? "local play failed: " : "stream play failed: ")
-                    + url + " · " + e.getMessage());
+                    + url + " · " + e.getClass().getSimpleName() + " · " + e.getMessage());
             // 流建立失败多为网络/MediaPlayer 状态异常，不能当作歌曲不可播放永久拉黑
+            consecutiveSetupFails++;
+            if (consecutiveSetupFails >= 3) {
+                cancelGapless();
+                cancelWatchdog();
+                ready = false;
+                playing = false;
+                updateSession();
+                notifyPlayState();
+                notifyError("播放器连续异常，已暂停，请重试");
+                saveState();
+                return;
+            }
+            recreatePlayer();
             handlePlaybackFailure(gen, s, "无法连接音频源: " + e.getMessage(), false, !s.isLocal());
         }
     }
@@ -889,9 +922,34 @@ public class PlaybackService extends Service {
         nextTrimStartMs = 0;
         nextTrimEndMs = 0;
         if (np != null) {
+            // 必须先解除与当前播放器的关联，否则释放 np 可能让主播放器进入不可恢复状态
+            try { if (player != null) player.setNextMediaPlayer(null); } catch (Exception ignored) {}
             try { np.setOnPreparedListener(null); np.setOnCompletionListener(null); np.setOnErrorListener(null); } catch (Exception ignored) {}
             try { np.release(); } catch (Exception ignored) {}
         }
+    }
+
+    /** MediaPlayer 建立数据源失败或媒体服务死亡后，重建实例而不是复用可能已损坏的播放器。 */
+    private void recreatePlayer() {
+        cancelGapless();
+        MediaPlayer old = player;
+        player = null;
+        if (old != null) {
+            try {
+                old.setOnPreparedListener(null);
+                old.setOnCompletionListener(null);
+                old.setOnErrorListener(null);
+                old.setNextMediaPlayer(null);
+                old.reset();
+            } catch (Exception ignored) {}
+            try { old.release(); } catch (Exception ignored) {}
+        }
+        MediaPlayer np = new MediaPlayer();
+        np.setAudioStreamType(AudioManager.STREAM_MUSIC);
+        np.setOnPreparedListener(preparedListener);
+        np.setOnCompletionListener(completionListener);
+        np.setOnErrorListener(errorListener);
+        player = np;
     }
 
     private void cancelGapless() {
@@ -1302,6 +1360,38 @@ public class PlaybackService extends Service {
         }
     }
 
+    /** 车机首行标题：开启蓝牙歌词时用当前歌词行复用 AVRCP TITLE，关闭或未命中时显示歌名。 */
+    private String carTitle() {
+        Song s = current();
+        String name = s == null ? getString(R.string.unknown_song) : s.name;
+        if (!Prefs.btLyrics(this) || !playing || s == null) return name;
+        int idx = lyrics.indexAt(positionMs());
+        String line = idx >= 0 ? lyrics.at(idx) : "";
+        return line.isEmpty() ? name : line;
+    }
+
+    private void updateBtLyricTitle() {
+        updateBtLyricTitle(false);
+    }
+
+    private void updateBtLyricTitle(boolean force) {
+        if (session == null) return;
+        Song s = current();
+        String title = carTitle();
+        if (!force && title.equals(lastBtTitle)) return;
+        lastBtTitle = title;
+        android.support.v4.media.MediaMetadataCompat.Builder mb =
+                new android.support.v4.media.MediaMetadataCompat.Builder()
+                        .putString(android.support.v4.media.MediaMetadataCompat.METADATA_KEY_TITLE, title)
+                        .putString(android.support.v4.media.MediaMetadataCompat.METADATA_KEY_ARTIST,
+                                s == null ? getString(R.string.unknown_artist) : s.artist)
+                        .putString(android.support.v4.media.MediaMetadataCompat.METADATA_KEY_ALBUM,
+                                s == null ? "" : s.name)
+                        .putLong(android.support.v4.media.MediaMetadataCompat.METADATA_KEY_DURATION,
+                                Math.max(0, durationMs()));
+        session.setMetadata(mb.build());
+    }
+
     private void updateSession() {
         Song s = current();
         PlaybackStateCompat.Builder sb = new PlaybackStateCompat.Builder()
@@ -1311,13 +1401,7 @@ public class PlaybackService extends Service {
                 .setState(playing ? PlaybackStateCompat.STATE_PLAYING : PlaybackStateCompat.STATE_PAUSED,
                         positionMs(), 1.0f);
         session.setPlaybackState(sb.build());
-        android.support.v4.media.MediaMetadataCompat.Builder mb =
-                new android.support.v4.media.MediaMetadataCompat.Builder()
-                        .putString(android.support.v4.media.MediaMetadataCompat.METADATA_KEY_TITLE,
-                                s == null ? getString(R.string.unknown_song) : s.name)
-                        .putString(android.support.v4.media.MediaMetadataCompat.METADATA_KEY_ARTIST,
-                                s == null ? getString(R.string.unknown_artist) : s.artist);
-        session.setMetadata(mb.build());
+        updateBtLyricTitle(true);
         Notification n = buildNotification();
         try {
             if (Build.VERSION.SDK_INT >= 29) {
@@ -1407,6 +1491,7 @@ public class PlaybackService extends Service {
         cancelWatchdog();
         main.removeCallbacks(stateSaver);
         main.removeCallbacks(sleepChecker);
+        main.removeCallbacks(btLyricLoop);
         saveState();
         abandonFocus();
         if (equalizer != null) {

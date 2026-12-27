@@ -74,6 +74,15 @@ public final class Prefs {
         sp(c).edit().putBoolean("gapless", v).apply();
     }
 
+    /** 车载蓝牙歌词：把当前歌词行写入 AVRCP TITLE 字段，供车机首行显示单行字幕。 */
+    public static boolean btLyrics(Context c) {
+        return sp(c).getBoolean("bt_lyrics", true);
+    }
+
+    public static void btLyrics(Context c, boolean v) {
+        sp(c).edit().putBoolean("bt_lyrics", v).apply();
+    }
+
     public static boolean hasLocal(Context c, String key) {
         return sp(c).getBoolean("local_" + safeKey(key), false);
     }
