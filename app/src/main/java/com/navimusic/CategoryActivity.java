@@ -58,10 +58,21 @@ public class CategoryActivity extends android.app.Activity {
         btnSubscribed.setOnClickListener(v -> openMyGroup("subscribed", "我收藏的歌单"));
         btnCreated.setOnClickListener(v -> openMyGroup("created", "我创建的歌单"));
 
-        findViewById(R.id.prevPage).setOnClickListener(v -> { if (page > 1) { page--; load(); } });
-        findViewById(R.id.nextPage).setOnClickListener(v -> { if (page < pages) { page++; load(); } });
-        loadMyPlaylists();
-        load();
+        Button refreshBtn = findViewById(R.id.refreshBtn);
+        refreshBtn.setOnClickListener(v -> {
+            refreshBtn.setEnabled(false);
+            refreshBtn.setText("刷新中…");
+            loadMyPlaylists(true, () -> load(true, () -> {
+                refreshBtn.setEnabled(true);
+                refreshBtn.setText("刷新");
+                Toast.makeText(this, "已刷新歌单（绕过 PC 缓存）", Toast.LENGTH_SHORT).show();
+            }));
+        });
+
+        findViewById(R.id.prevPage).setOnClickListener(v -> { if (page > 1) { page--; load(false, null); } });
+        findViewById(R.id.nextPage).setOnClickListener(v -> { if (page < pages) { page++; load(false, null); } });
+        loadMyPlaylists(false, null);
+        load(false, null);
     }
 
     private void openPlaylist(String id, String name) {
@@ -114,12 +125,13 @@ public class CategoryActivity extends android.app.Activity {
     private String likedId = "";
     private int likedTracks = 0;
 
-    private void loadMyPlaylists() {
+    private void loadMyPlaylists(boolean force, Runnable onDone) {
         Executors.newSingleThreadExecutor().execute(() -> {
             try {
                 Map<String, String> p = new HashMap<>();
                 p.put("group", "all");
                 p.put("size", "100");
+                p.put("force", force ? "1" : "0");
                 JSONObject o = Api.getJson(this, "car/my_playlists", p);
                 JSONArray arr = Api.array(o, "items");
                 List<JSONObject> items = new ArrayList<>();
@@ -147,9 +159,13 @@ public class CategoryActivity extends android.app.Activity {
                             + (likedTracks > 0 ? "（" + likedTracks + "）" : ""));
                     btnSubscribed.setText("我收藏的歌单（" + subscribedCount + "）");
                     btnCreated.setText("我创建的歌单（" + createdCount + "）");
+                    if (onDone != null) onDone.run();
                 });
             } catch (Exception e) {
-                runOnUiThread(() -> Toast.makeText(this, "加载我的歌单失败: " + e.getMessage(), Toast.LENGTH_SHORT).show());
+                runOnUiThread(() -> {
+                    Toast.makeText(this, "加载我的歌单失败: " + e.getMessage(), Toast.LENGTH_SHORT).show();
+                    if (onDone != null) onDone.run();
+                });
             }
         });
     }
@@ -160,12 +176,13 @@ public class CategoryActivity extends android.app.Activity {
         return String.valueOf(n);
     }
 
-    private void load() {
+    private void load(boolean force, Runnable onDone) {
         Executors.newSingleThreadExecutor().execute(() -> {
             try {
                 Map<String, String> p = new HashMap<>();
                 p.put("page", String.valueOf(page));
                 p.put("size", "20");
+                p.put("force", force ? "1" : "0");
                 JSONObject o = Api.getJson(this, "car/hot_playlists", p);
                 JSONArray arr = Api.array(o, "items");
                 List<JSONObject> items = new ArrayList<>();
@@ -190,9 +207,13 @@ public class CategoryActivity extends android.app.Activity {
                     pages = totalPages;
                     pageText.setText(page + " / " + pages);
                     adapter.notifyDataSetChanged();
+                    if (onDone != null) onDone.run();
                 });
             } catch (Exception e) {
-                runOnUiThread(() -> Toast.makeText(this, "加载歌单失败: " + e.getMessage(), Toast.LENGTH_SHORT).show());
+                runOnUiThread(() -> {
+                    Toast.makeText(this, "加载歌单失败: " + e.getMessage(), Toast.LENGTH_SHORT).show();
+                    if (onDone != null) onDone.run();
+                });
             }
         });
     }

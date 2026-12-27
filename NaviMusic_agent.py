@@ -424,11 +424,11 @@ def get_song_meta(song_id: str) -> dict:
     return {}
 
 
-def fetch_hot_playlists() -> list[dict]:
-    """点播率（playCount）最高的前 100 个歌单，缓存 1 小时。"""
+def fetch_hot_playlists(force: bool = False) -> list[dict]:
+    """点播率（playCount）最高的前 100 个歌单，缓存 1 小时；force=True 跳过缓存重拉。"""
     with STORE.cache_lock:
         cached = STORE.cache["hot_playlists"].get("top100")
-        if cached and time.time() - cached.get("ts", 0) < 3600:
+        if not force and cached and time.time() - cached.get("ts", 0) < 3600:
             return cached["data"]
     data = upstream_json(
         "/top/playlist", {"cat": "全部", "order": "hot", "limit": 100, "offset": 0}
@@ -456,8 +456,8 @@ def fetch_hot_playlists() -> list[dict]:
     return playlists
 
 
-def fetch_my_playlists() -> tuple[str, list[dict]]:
-    """网易云账号「我的」里的全部歌单（我喜欢的音乐 + 我创建的 + 我收藏的），缓存 10 分钟。"""
+def fetch_my_playlists(force: bool = False) -> tuple[str, list[dict]]:
+    """网易云账号「我的」里的全部歌单（我喜欢的音乐 + 我创建的 + 我收藏的），缓存 10 分钟；force=True 跳过缓存重拉。"""
     uid = str(STORE.config.get("uid", ""))
     if not uid:
         acc = upstream_json("/user/account")
@@ -468,7 +468,7 @@ def fetch_my_playlists() -> tuple[str, list[dict]]:
             STORE.save_config()
     with STORE.cache_lock:
         cached = STORE.cache.setdefault("my_playlists", {}).get(uid)
-        if cached and time.time() - cached.get("ts", 0) < 600:
+        if not force and cached and time.time() - cached.get("ts", 0) < 600:
             return uid, cached["data"]
     raw: list[dict] = []
     offset = 0
@@ -513,12 +513,12 @@ def fetch_my_playlists() -> tuple[str, list[dict]]:
     return uid, playlists
 
 
-def fetch_playlist_songs(playlist_id: str) -> list[dict]:
-    """拉取歌单全部歌曲（上限 1000 首，缓存 30 分钟）。"""
+def fetch_playlist_songs(playlist_id: str, force: bool = False) -> list[dict]:
+    """拉取歌单全部歌曲（上限 1000 首，缓存 30 分钟）；force=True 跳过缓存重拉。"""
     key = str(playlist_id)
     with STORE.cache_lock:
         cached = STORE.cache["songs"].get(key)
-        if cached and time.time() - cached.get("ts", 0) < 1800:
+        if not force and cached and time.time() - cached.get("ts", 0) < 1800:
             return cached["data"]
     songs: list[dict] = []
     while len(songs) < 1000:
@@ -537,11 +537,11 @@ def fetch_playlist_songs(playlist_id: str) -> list[dict]:
     return songs
 
 
-def fetch_daily_recommend() -> list[dict]:
-    """网易云「每日推荐」(/recommend/songs)，缓存 30 分钟。"""
+def fetch_daily_recommend(force: bool = False) -> list[dict]:
+    """网易云「每日推荐」(/recommend/songs)，缓存 30 分钟；force=True 跳过缓存重拉。"""
     with STORE.cache_lock:
         cached = STORE.cache.setdefault("recommend", {}).get("daily")
-        if cached and time.time() - cached.get("ts", 0) < 1800:
+        if not force and cached and time.time() - cached.get("ts", 0) < 1800:
             return cached["data"]
     data = upstream_json("/recommend/songs")
     songs = (data.get("data") or {}).get("dailySongs") or []
@@ -555,8 +555,8 @@ def fetch_daily_recommend() -> list[dict]:
     return songs
 
 
-def fetch_intelligence_songs(pid: str = "", seed_id: str = "") -> list[dict]:
-    """网易云「心动模式」(/playmode/intelligence/list)：按歌单与种子歌曲生成推荐，缓存 30 分钟。"""
+def fetch_intelligence_songs(pid: str = "", seed_id: str = "", force: bool = False) -> list[dict]:
+    """网易云「心动模式」(/playmode/intelligence/list)：按歌单与种子歌曲生成推荐，缓存 30 分钟；force=True 跳过缓存重拉。"""
     uid = str(STORE.config.get("uid", ""))
     if not uid:
         acc = upstream_json("/user/account")
@@ -579,7 +579,7 @@ def fetch_intelligence_songs(pid: str = "", seed_id: str = "") -> list[dict]:
     key = f"{uid}:{pid}:{seed_id}"
     with STORE.cache_lock:
         cached = STORE.cache.setdefault("recommend", {}).get("intelligence")
-        if cached and cached.get("key") == key and time.time() - cached.get("ts", 0) < 1800:
+        if not force and cached and cached.get("key") == key and time.time() - cached.get("ts", 0) < 1800:
             return cached["data"]
     data = upstream_json("/playmode/intelligence/list", {
         "type": "fromPlayList", "id": seed_id, "pid": pid,
@@ -852,6 +852,7 @@ class AgentHandler(BaseHTTPRequestHandler):
 
     def _handle_car(self, parts: urllib.parse.SplitResult) -> None:
         q = {k: v for k, v in urllib.parse.parse_qsl(parts.query, keep_blank_values=True)}
+        force = q.get("force") == "1"
         path = parts.path
         if path == "/car/status":
             self._json(200, {
@@ -893,11 +894,11 @@ class AgentHandler(BaseHTTPRequestHandler):
             return
         if path == "/car/hot_playlists":
             self._json(200, page_slice(
-                fetch_hot_playlists(), _int(q.get("page"), 1), _int(q.get("size"), 20)
+                fetch_hot_playlists(force), _int(q.get("page"), 1), _int(q.get("size"), 20)
             ))
             return
         if path == "/car/my_playlists":
-            uid, all_pl = fetch_my_playlists()
+            uid, all_pl = fetch_my_playlists(force)
             group = q.get("group", "all")
             if group == "created":
                 items = [p for p in all_pl if p["isMine"]]
@@ -928,27 +929,27 @@ class AgentHandler(BaseHTTPRequestHandler):
             if not pid:
                 self._json(400, {"code": 400, "msg": "缺少 id"})
                 return
-            self._json(200, {"code": 200, "items": fetch_playlist_songs(str(pid))})
+            self._json(200, {"code": 200, "items": fetch_playlist_songs(str(pid), force)})
             return
         if path == "/car/daily_recommend":
-            songs = fetch_daily_recommend()
+            songs = fetch_daily_recommend(force)
             self._json(200, {
                 "code": 200, "items": songs, "total": len(songs),
                 "size": max(1, len(songs)), "pages": 1,
             })
             return
         if path == "/car/intelligence_songs":
-            songs = fetch_intelligence_songs(q.get("pid", ""), q.get("id", ""))
+            songs = fetch_intelligence_songs(q.get("pid", ""), q.get("id", ""), force)
             self._json(200, {
                 "code": 200, "items": songs, "total": len(songs),
                 "size": max(1, len(songs)), "pages": 1,
             })
             return
         if path == "/car/songs":
-            self._car_songs(q)
+            self._car_songs(q, force)
             return
         if path == "/car/top100":
-            self._car_top100(q)
+            self._car_top100(q, force)
             return
         if path == "/car/search":
             self._car_search(q)
@@ -1029,15 +1030,15 @@ class AgentHandler(BaseHTTPRequestHandler):
             "pages": max(1, (total + size - 1) // size) if total else page + (1 if len(playlists) == size else 0),
         })
 
-    def _car_songs(self, q: dict) -> None:
+    def _car_songs(self, q: dict, force: bool = False) -> None:
         pid = q.get("playlistId") or q.get("id")
         if not pid:
             self._json(400, {"code": 400, "msg": "缺少 playlistId"})
             return
-        songs = fetch_playlist_songs(pid)
+        songs = fetch_playlist_songs(pid, force)
         self._json(200, page_slice(songs, _int(q.get("page"), 1), _int(q.get("size"), 20)))
 
-    def _car_top100(self, q: dict) -> None:
+    def _car_top100(self, q: dict, force: bool = False) -> None:
         data = upstream_json("/top/playlist", {"cat": "全部", "order": "hot", "limit": 50, "offset": 0})
         playlists = sorted(
             data.get("playlists") or [],
@@ -1046,7 +1047,7 @@ class AgentHandler(BaseHTTPRequestHandler):
         )
         songs: list[dict] = []
         for pl in playlists[:5]:
-            songs.extend(fetch_playlist_songs(str(pl.get("id", ""))))
+            songs.extend(fetch_playlist_songs(str(pl.get("id", "")), force))
             if len(songs) >= 100:
                 break
         self._json(200, page_slice(songs[:100], _int(q.get("page"), 1), _int(q.get("size"), 20)))

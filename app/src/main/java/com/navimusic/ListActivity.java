@@ -37,6 +37,8 @@ public class ListActivity extends android.app.Activity {
     private TextView pageText;
     private ArrayAdapter<String> adapter;
     private Button playAllBtn;
+    private Button refreshBtn;
+    private boolean forceReload = false;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -67,6 +69,13 @@ public class ListActivity extends android.app.Activity {
         list.setAdapter(adapter);
 
         playAllBtn.setOnClickListener(v -> playQueue(new ArrayList<>(songs), 0));
+        refreshBtn = findViewById(R.id.refreshBtn);
+        refreshBtn.setOnClickListener(v -> {
+            forceReload = true;
+            refreshBtn.setEnabled(false);
+            refreshBtn.setText("刷新中…");
+            load();
+        });
 
         list.setOnItemClickListener((parent, view, pos, id) -> {
             if ("playlists".equals(mode) || "my_playlists".equals(mode)) {
@@ -104,11 +113,14 @@ public class ListActivity extends android.app.Activity {
     }
 
     private void load() {
+        final boolean force = forceReload;
+        forceReload = false;
         Executors.newSingleThreadExecutor().execute(() -> {
             try {
                 Map<String, String> p = new HashMap<>();
                 p.put("page", String.valueOf(page));
                 p.put("size", "20");
+                p.put("force", force ? "1" : "0");
                 String path;
                 switch (mode) {
                     case "favorites": path = "car/favorites"; break;
@@ -166,10 +178,21 @@ public class ListActivity extends android.app.Activity {
                     pageText.setText(page + " / " + pages);
                     playAllBtn.setText("播放全部（" + songs.size() + " 首）");
                     adapter.notifyDataSetChanged();
+                    finishRefresh(force);
                 });
             } catch (Exception e) {
-                runOnUiThread(() -> Toast.makeText(this, "加载失败: " + e.getMessage(), Toast.LENGTH_SHORT).show());
+                runOnUiThread(() -> {
+                    Toast.makeText(this, "加载失败: " + e.getMessage(), Toast.LENGTH_SHORT).show();
+                    finishRefresh(force);
+                });
             }
         });
+    }
+
+    private void finishRefresh(boolean force) {
+        if (!force || refreshBtn == null) return;
+        refreshBtn.setEnabled(true);
+        refreshBtn.setText("刷新");
+        Toast.makeText(this, "已刷新列表（绕过 PC 缓存）", Toast.LENGTH_SHORT).show();
     }
 }
