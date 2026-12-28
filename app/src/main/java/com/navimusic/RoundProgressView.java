@@ -18,7 +18,11 @@ public class RoundProgressView extends View {
     private final Paint track = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint bar = new Paint(Paint.ANTI_ALIAS_FLAG);
     private float progress = 0f;
+    private boolean active = false;
     private boolean scrubbing = false;
+    private float lastAngle = 0f;
+    private float accumDeg = 0f;
+    private float anchorProgress = 0f;
     private OnSeekListener seekListener;
 
     public RoundProgressView(Context c) {
@@ -39,50 +43,57 @@ public class RoundProgressView extends View {
         seekListener = l;
     }
 
+    /** 仅小红点激活后接收划圈手势；未激活时外圈不响应，避免误触。 */
+    public void setActive(boolean v) {
+        active = v;
+        if (!v) scrubbing = false;
+    }
+
     public boolean isScrubbing() {
         return scrubbing;
     }
 
     public void setProgress(float p) {
         float v = Math.max(0f, Math.min(1f, p));
-        if (Math.abs(v - progress) > 0.002f) {
+        if (Math.abs(v - progress) > 0.001f) {
             progress = v;
             invalidate();
         }
     }
 
-    /** 12 点为 0%，顺时针一整圈为 100%；只有环带区域响应，中心播放键仍可正常点击。 */
-    private float progressAt(float x, float y) {
-        float dx = x - getWidth() / 2f;
-        float dy = y - getHeight() / 2f;
-        double deg = Math.toDegrees(Math.atan2(dy, dx)) + 90.0;
-        return (float) (((deg % 360.0) + 360.0) % 360.0) / 360f;
+    private float angleAt(float x, float y) {
+        float deg = (float) Math.toDegrees(Math.atan2(y - getHeight() / 2f, x - getWidth() / 2f));
+        return (deg % 360f + 360f) % 360f;
     }
 
     private boolean onRing(float x, float y) {
-        float dx = x - getWidth() / 2f;
-        float dy = y - getHeight() / 2f;
-        double dist = Math.hypot(dx, dy);
+        double dist = Math.hypot(x - getWidth() / 2f, y - getHeight() / 2f);
         float size = Math.min(getWidth(), getHeight());
-        return dist >= size * 0.30f && dist <= size * 0.62f;
+        return dist >= size * 0.18f && dist <= size * 0.75f;
     }
 
+    /** 以按下时的歌曲进度为基准，按手指沿圆转过的角度增量顺/逆时针调整，跨 12 点不跳变。 */
     @Override
     public boolean onTouchEvent(MotionEvent e) {
+        if (!active) return false;
         float x = e.getX();
         float y = e.getY();
         if (e.getAction() == MotionEvent.ACTION_DOWN) {
             if (!onRing(x, y)) return false;
-            Api.log("ring touch down: " + x + "," + y + " p=" + progressAt(x, y));
             scrubbing = true;
-            setProgress(progressAt(x, y));
+            anchorProgress = progress;
+            accumDeg = 0f;
+            lastAngle = angleAt(x, y);
             if (seekListener != null) seekListener.onSeekStart();
-            if (seekListener != null) seekListener.onSeek(progress);
             return true;
         }
         if (!scrubbing) return false;
         if (e.getAction() == MotionEvent.ACTION_MOVE) {
-            setProgress(progressAt(x, y));
+            float cur = angleAt(x, y);
+            float delta = ((cur - lastAngle + 540f) % 360f) - 180f;
+            lastAngle = cur;
+            accumDeg += delta;
+            setProgress(anchorProgress + accumDeg / 360f);
             if (seekListener != null) seekListener.onSeek(progress);
             return true;
         }
