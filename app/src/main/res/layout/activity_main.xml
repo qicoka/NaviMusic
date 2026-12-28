@@ -3,6 +3,7 @@
     android:id="@+id/root"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
+    android:clipChildren="false"
     android:background="@drawable/bg_cover_fallback">
 
     <ImageView
@@ -24,6 +25,7 @@
         android:id="@+id/content"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
+        android:clipChildren="false"
         android:orientation="vertical"
         android:paddingLeft="16dp"
         android:paddingRight="16dp"
@@ -165,6 +167,8 @@
         android:layout_height="wrap_content"
         android:layout_gravity="bottom|center_horizontal"
         android:clipChildren="false"
+        android:clipToPadding="false"
+        android:paddingTop="10dp"
         android:paddingBottom="10dp">
 
         <ImageButton
@@ -224,8 +228,9 @@
                 <View
                     android:id="@+id/ringHandle"
                     android:layout_width="24dp"
-                    android:layout_height="18dp"
+                    android:layout_height="22dp"
                     android:layout_gravity="top|center_horizontal"
+                    android:layout_marginTop="-3dp"
                     android:background="@drawable/bg_ring_handle"
                     android:contentDescription="激活划圈定位"
                     android:alpha="0.85"

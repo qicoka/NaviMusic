@@ -81,6 +81,7 @@ public class PlaybackService extends Service {
         void onLyricsChanged(Lyrics lyrics);
         void onLikeChanged(boolean liked);
         void onError(String message);
+        default void onBadChanged() {}
     }
 
     private final IBinder binder = new LocalBinder();
@@ -89,6 +90,9 @@ public class PlaybackService extends Service {
     // 预下载独立线程：不影响当前歌曲起播与无缝预载
     private final ExecutorService prefetchIo = Executors.newSingleThreadExecutor();
     private final Set<String> savingLocalKeys = Collections.synchronizedSet(new HashSet<>());
+    private final Object prefetchLock = new Object();
+    private int prefetchFailStreak = 0;
+    private static final int PREFETCH_FAIL_LIMIT = 5;
     private final Handler main = new Handler(Looper.getMainLooper());
 
     private MediaPlayer player;
@@ -636,9 +640,12 @@ public class PlaybackService extends Service {
         try { f.get(2, TimeUnit.SECONDS); } catch (Exception ignored) {}
     }
 
-    private void markBadOnAgent(final Song s, final String reason) {
-        if (s == null || s.id.isEmpty() || s.isLocal()) return;
-        synchronized (badIds) { badIds.add(s.id); }
+    private boolean markBadOnAgent(final Song s, final String reason) {
+        if (s == null || s.id.isEmpty() || s.isLocal()) return false;
+        synchronized (badIds) {
+            if (!badIds.add(s.id)) return false;
+        }
+        notifyBadChanged();
         io.execute(() -> {
             try {
                 Map<String, String> p = params("id", s.id);
@@ -648,6 +655,35 @@ public class PlaybackService extends Service {
                 Api.getJson(this, "car/mark_bad", p);
             } catch (Exception ignored) {}
         });
+        return true;
+    }
+
+    public boolean isBad(Song s) {
+        if (s == null || s.id.isEmpty()) return false;
+        synchronized (badIds) { return badIds.contains(s.id); }
+    }
+
+    private void notifyBadChanged() {
+        main.post(() -> { for (Callback cb : callbacks) cb.onBadChanged(); });
+    }
+
+    /** 预加载失败：永久错误立即标注，连续 5 首不同歌曲失败才提示一次；返回是否继续顺延。 */
+    private boolean onPrefetchFailure(Song s, String reason, boolean permanent) {
+        if (permanent) markBadOnAgent(s, reason);
+        boolean reached;
+        synchronized (prefetchLock) {
+            prefetchFailStreak++;
+            reached = prefetchFailStreak >= PREFETCH_FAIL_LIMIT;
+            if (reached) prefetchFailStreak = 0;
+        }
+        Api.log("prefetch fail (" + (reached ? PREFETCH_FAIL_LIMIT : prefetchFailStreak)
+                + "/" + PREFETCH_FAIL_LIMIT + "): " + s.name + " · " + reason + " permanent=" + permanent);
+        if (reached) notifyError("连续 5 首歌曲无法加载，已跳过");
+        return !reached;
+    }
+
+    private void resetPrefetchFailStreak() {
+        synchronized (prefetchLock) { prefetchFailStreak = 0; }
     }
 
     private void unmarkBadOnAgent(final Song s) {
@@ -1153,47 +1189,67 @@ public class PlaybackService extends Service {
 
     /** 让 PC Agent 提前下载下一首 MP3 并后台计算 trim，不阻塞当前播放。 */
     private void prefetchOnAgent(Song s) {
+        prefetchIo.execute(() -> prefetchOnAgentNow(s));
+    }
+
+    private void prefetchOnAgentNow(Song s) {
         if (s == null || s.isLocal() || s.id.isEmpty()) return;
         Map<String, String> p = params("id", s.id);
         p.put("name", s.name);
         p.put("artist", s.artist);
-        prefetchIo.execute(() -> {
-            try { Api.getJson(this, "car/prefetch", p); }
-            catch (Exception e) { Api.log("prefetch failed: " + e.getMessage()); }
-        });
+        try { Api.getJson(this, "car/prefetch", p); }
+        catch (Exception e) { Api.log("prefetch failed: " + e.getMessage()); }
     }
 
     /** 手机端同样在播放第一首时预下载邻曲：复用本地保存机制，同时同步 PC 端 trim。 */
     private void prefetchLocal(Song s) {
-        if (s == null || s.id.isEmpty() || !Prefs.autoSave(this)) return;
-        if (Prefs.wifiOnly(this) && !isWifi()) return;
-        prefetchIo.execute(() -> {
-            try {
-                saveSongLocal(s);
-                fetchTrimFromAgent(s);
-            } catch (Exception e) {
-                Api.log("local prefetch failed: " + e.getMessage());
-            }
-        });
+        prefetchIo.execute(() -> prefetchLocalNow(s));
     }
 
-    /** PC 端与手机端按「第二首 → 第三首 → 上一首」顺序预下载，去重且不阻塞当前播放。 */
+    private void prefetchLocalNow(Song s) {
+        if (s == null || s.id.isEmpty() || !Prefs.autoSave(this)) return;
+        if (Prefs.wifiOnly(this) && !isWifi()) return;
+        try {
+            saveSongLocal(s);
+            fetchTrimFromAgent(s);
+        } catch (Exception e) {
+            Api.log("local prefetch failed: " + e.getMessage());
+        }
+    }
+
+    /** 播放首曲即预载第二、第三首与上一首；候选失败立即标注并继续往后顺延，连续 5 首失败才提示。 */
     private void prefetchNeighbors() {
-        List<Song> targets = new ArrayList<>();
-        for (int idx : upcomingPlayableIndices(2)) {
-            if (idx >= 0 && idx < queue.size()) targets.add(withLocalUri(queue.get(idx)));
-        }
-        int prevIdx = findPrevPlayableIndex();
-        if (prevIdx >= 0 && prevIdx < queue.size()) targets.add(withLocalUri(queue.get(prevIdx)));
-        Set<String> seen = new HashSet<>();
-        List<String> picked = new ArrayList<>();
-        for (Song target : targets) {
-            if (target == null || target.id.isEmpty() || !seen.add(target.id)) continue;
-            picked.add(target.name);
-            prefetchOnAgent(target);
-            prefetchLocal(target);
-        }
-        Api.log("prefetch neighbors: " + picked);
+        resetPrefetchFailStreak();
+        final int prevIdx = findPrevPlayableIndex();
+        prefetchIo.execute(() -> {
+            if (prevIdx >= 0 && prevIdx < queue.size()) {
+                Song prev = withLocalUri(queue.get(prevIdx));
+                prefetchOnAgentNow(prev);
+                prefetchLocalNow(prev);
+            }
+            List<Integer> upcoming = upcomingPlayableIndices(queue.size());
+            Set<String> seen = new HashSet<>();
+            List<String> picked = new ArrayList<>();
+            int ok = 0;
+            for (int idx : upcoming) {
+                if (ok >= 2) break;
+                if (idx < 0 || idx >= queue.size()) continue;
+                Song cand = withLocalUri(queue.get(idx));
+                if (cand == null || cand.id.isEmpty() || !seen.add(cand.id) || isBad(cand)) continue;
+                PrecheckResult pc = precheckAudio(cand, streamUrl(cand));
+                if (pc.reason != null) {
+                    boolean permanent = !pc.connectionError && !pc.cacheError && !pc.authError;
+                    if (!onPrefetchFailure(cand, pc.reason, permanent)) break;
+                    continue;
+                }
+                prefetchOnAgentNow(cand);
+                prefetchLocalNow(cand);
+                resetPrefetchFailStreak();
+                picked.add(cand.name);
+                ok++;
+            }
+            Api.log("prefetch neighbors: " + picked);
+        });
     }
 
     private void cancelTimersOnly() {
@@ -1278,42 +1334,35 @@ public class PlaybackService extends Service {
         main.postDelayed(endTimer, remain);
     }
 
-    /** 按已确定的下一首（乱序用固定洗牌表）做 HEAD 预检、PC 端预下载与 trim 获取，再预载播放器。 */
+    /** 按当前播放顺序预检并预载下一首；失败立即标注并顺延，连续 5 首失败才提示。 */
     private void preloadNext(int gen) {
         if (gen != playGeneration || !playing || player == null) return;
-        final int idx = findNextPlayableIndex();
-        if (idx < 0) return;
+        final List<Integer> candidates = upcomingPlayableIndices(5);
+        if (candidates.isEmpty()) return;
         io.execute(() -> {
-            Song cand = queue.get(idx);
-            if (cand == null || cand.id.isEmpty()) return;
-            final Song s = withLocalUri(cand);
-            final String url = streamUrl(s);
-            // 在线歌曲先确保 PC 端已下载 MP3 并后台计算 trim
-            if (!s.isLocal()) {
-                try {
-                    Map<String, String> p = params("id", s.id);
-                    p.put("name", s.name);
-                    p.put("artist", s.artist);
-                    Api.getJson(this, "car/prefetch", p);
-                } catch (Exception e) {
-                    Api.log("prefetch failed: " + e.getMessage());
+            Set<String> seen = new HashSet<>();
+            for (int idx : candidates) {
+                if (gen != playGeneration || !playing || player == null) return;
+                Song cand = idx >= 0 && idx < queue.size() ? queue.get(idx) : null;
+                if (cand == null || cand.id.isEmpty() || !seen.add(cand.id) || isBad(cand)) continue;
+                final Song s = withLocalUri(cand);
+                final String url = streamUrl(s);
+                prefetchOnAgentNow(s);
+                PrecheckResult pc = precheckAudio(s, url);
+                if (pc.reason != null) {
+                    boolean permanent = !pc.connectionError && !pc.cacheError && !pc.authError;
+                    if (!onPrefetchFailure(s, pc.reason, permanent)) return;
+                    continue;
                 }
-            }
-            PrecheckResult pc = precheckAudio(s, url);
-            if (pc.reason != null) {
-                if (!pc.connectionError && !pc.cacheError && !pc.authError) {
-                    synchronized (badIds) { badIds.add(s.id); }
-                    markBadOnAgent(s, pc.reason);
-                }
+                resetPrefetchFailStreak();
+                final int[] trim = trimFor(s, url);
+                main.post(() -> {
+                    if (gen == playGeneration && playing && player != null) {
+                        prepareNextPlayer(gen, idx, s, url, trim);
+                    }
+                });
                 return;
             }
-            // 本地有 trim 直接用；否则从 PC 端重新获取，PC 端尚未算好就 pass
-            final int[] trim = trimFor(s, url);
-            main.post(() -> {
-                if (gen == playGeneration && playing && player != null) {
-                    prepareNextPlayer(gen, idx, s, url, trim);
-                }
-            });
         });
     }
 

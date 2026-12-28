@@ -22,10 +22,22 @@ public class QueueActivity extends android.app.Activity {
     private ArrayAdapter<String> adapter;
     private ListView list;
 
+    private final PlaybackService.Callback callback = new PlaybackService.Callback() {
+        @Override public void onSongChanged(Song song) {}
+        @Override public void onPlayStateChanged(boolean playing) {}
+        @Override public void onLyricsChanged(Lyrics lyrics) {}
+        @Override public void onLikeChanged(boolean liked) {}
+        @Override public void onError(String message) {}
+        @Override public void onBadChanged() {
+            runOnUiThread(QueueActivity.this::render);
+        }
+    };
+
     private final ServiceConnection conn = new ServiceConnection() {
         @Override public void onServiceConnected(ComponentName name, IBinder b) {
             service = ((PlaybackService.LocalBinder) b).service();
             bound = true;
+            service.register(callback);
             render();
         }
         @Override public void onServiceDisconnected(ComponentName name) {
@@ -59,8 +71,9 @@ public class QueueActivity extends android.app.Activity {
         labels.clear();
         for (int i = 0; i < q.size(); i++) {
             Song s = q.get(i);
-            labels.add(String.format("%s%02d  %s%s", i == cur ? "▶ " : "   ", i + 1,
-                    s.display(), s.isLocal() ? "  [本地]" : ""));
+            labels.add(String.format("%s%02d  %s%s%s", i == cur ? "▶ " : "   ", i + 1,
+                    s.display(), s.isLocal() ? "  [本地]" : "",
+                    service.isBad(s) ? "  [不可播放]" : ""));
         }
         ((TextView) findViewById(R.id.titleText))
                 .setText("当前播放列表（" + q.size() + " 首）");
@@ -71,6 +84,9 @@ public class QueueActivity extends android.app.Activity {
     @Override
     protected void onDestroy() {
         super.onDestroy();
-        if (bound && service != null) unbindService(conn);
+        if (bound && service != null) {
+            service.unregister(callback);
+            unbindService(conn);
+        }
     }
 }
