@@ -15,6 +15,7 @@ public final class Prefs {
     private static final String KEY_QUEUE = "playback_queue";
     private static final String KEY_INDEX = "playback_index";
     private static final String KEY_POSITION = "playback_position";
+    private static final String KEY_QUEUE_TITLE = "playback_queue_title";
     private static final String KEY_EQ = "eq_preset";
     private static final String KEY_PLAY_MODE = "play_mode";
     private static final String KEY_SLEEP_ENABLED = "sleep_enabled";
@@ -118,6 +119,10 @@ public final class Prefs {
     }
 
     public static void savePlayback(Context c, List<Song> queue, int index, int positionMs) {
+        savePlayback(c, queue, index, positionMs, queueTitle(c));
+    }
+
+    public static void savePlayback(Context c, List<Song> queue, int index, int positionMs, String title) {
         JSONArray arr = new JSONArray();
         if (queue != null) {
             // 保存完整播放队列（如「我的喜欢」700+ 首），避免重启后只剩前 100 首
@@ -139,7 +144,17 @@ public final class Prefs {
                 .putString(KEY_QUEUE, arr.toString())
                 .putInt(KEY_INDEX, Math.max(0, index))
                 .putInt(KEY_POSITION, Math.max(0, positionMs))
+                .putString(KEY_QUEUE_TITLE, title == null ? "" : title)
                 .apply();
+    }
+
+    public static String queueTitle(Context c) {
+        String v = sp(c).getString(KEY_QUEUE_TITLE, "");
+        return v == null ? "" : v;
+    }
+
+    public static void queueTitle(Context c, String v) {
+        sp(c).edit().putString(KEY_QUEUE_TITLE, v == null ? "" : v).apply();
     }
 
     public static List<Song> loadQueue(Context c) {

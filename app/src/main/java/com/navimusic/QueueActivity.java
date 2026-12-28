@@ -75,8 +75,11 @@ public class QueueActivity extends android.app.Activity {
                     s.display(), s.isLocal() ? "  [本地]" : "",
                     service.isBad(s) ? "  [不可播放]" : ""));
         }
+        String name = service.getQueueTitle();
         ((TextView) findViewById(R.id.titleText))
-                .setText("当前播放列表（" + q.size() + " 首）");
+                .setText(name == null || name.isEmpty()
+                        ? "当前播放列表（" + q.size() + " 首）"
+                        : "当前播放列表 · " + name + "（" + q.size() + " 首）");
         adapter.notifyDataSetChanged();
         if (cur >= 0 && cur < q.size()) list.setSelection(cur);
     }

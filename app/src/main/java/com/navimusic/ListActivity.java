@@ -104,7 +104,8 @@ public class ListActivity extends android.app.Activity {
         PlaybackService.start(this);
         bindService(new Intent(this, PlaybackService.class), new ServiceConnection() {
             @Override public void onServiceConnected(ComponentName name, IBinder b) {
-                ((PlaybackService.LocalBinder) b).service().setQueue(queue, pos);
+                String source = getIntent().getStringExtra("title");
+                ((PlaybackService.LocalBinder) b).service().setQueue(queue, pos, source);
                 unbindService(this);
                 finish();
             }

@@ -180,6 +180,8 @@ public class PlaybackService extends Service {
     private boolean btReceiverRegistered = false;
 
     private List<Song> queue = new ArrayList<>();
+    // 导入当前播放列表时的来源歌单名称，随队列一起持久化
+    private String queueTitle = "";
     private int index = -1;
     private boolean playing = false;
     private boolean ready = false;
@@ -472,14 +474,24 @@ public class PlaybackService extends Service {
     }
 
     public void setQueue(List<Song> songs, int startIndex) {
+        setQueue(songs, startIndex, "");
+    }
+
+    public void setQueue(List<Song> songs, int startIndex, String sourceName) {
+        queueTitle = sourceName == null ? "" : sourceName.trim();
         List<Song> base = songs == null ? new ArrayList<>() : new ArrayList<>(songs);
         queue = maybeMixQueue(base, startIndex);
         if (Prefs.playMode(this) == Prefs.MODE_SHUFFLE) rebuildShuffleOrder(startIndex);
         play(startIndex);
     }
 
+    public String getQueueTitle() {
+        return queueTitle;
+    }
+
     public void restore(List<Song> songs, int startIndex, int position) {
         if (songs == null || songs.isEmpty()) return;
+        queueTitle = Prefs.queueTitle(this);
         List<Song> saved = new ArrayList<>(songs);
         boolean hasLocal = false;
         for (Song s : saved) {
@@ -598,7 +610,7 @@ public class PlaybackService extends Service {
 
     private void saveState() {
         if (queue == null || queue.isEmpty()) return;
-        Prefs.savePlayback(this, queue, index, positionMs());
+        Prefs.savePlayback(this, queue, index, positionMs(), queueTitle);
     }
 
     private void cancelWatchdog() {
@@ -1811,6 +1823,7 @@ public class PlaybackService extends Service {
             List<Song> saved = Prefs.loadQueue(this);
             if (saved.isEmpty()) return;
             queue = saved;
+            queueTitle = Prefs.queueTitle(this);
             int idx = Math.max(0, Math.min(Prefs.playbackIndex(this), queue.size() - 1));
             play(idx, Prefs.playbackPosition(this));
             return;
