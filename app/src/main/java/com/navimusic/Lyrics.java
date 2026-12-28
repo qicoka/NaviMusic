@@ -84,6 +84,11 @@ public class Lyrics {
         return lines.get(index).text;
     }
 
+    public long timeAt(int index) {
+        if (index < 0 || index >= lines.size()) return 0L;
+        return lines.get(index).timeMs;
+    }
+
     public int size() {
         return lines.size();
     }

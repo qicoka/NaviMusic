@@ -120,45 +120,53 @@
                 android:visibility="gone" />
         </LinearLayout>
 
-        <View
-            android:layout_width="match_parent"
-            android:layout_height="1dp"
-            android:layout_marginTop="4dp"
-            android:background="#18222E" />
-
-        <!-- 歌词区铺满顶栏与底部控件之间的可用高度，7 行按权重等分，当前行居中 -->
         <LinearLayout
-            android:id="@+id/lyricBox"
+            android:id="@+id/progressRow"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <com.navimusic.DualProgressBar
+                android:id="@+id/songProgress"
+                android:layout_width="0dp"
+                android:layout_height="4dp"
+                android:layout_weight="1" />
+
+            <TextView
+                android:id="@+id/remainingText"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginLeft="10dp"
+                android:layout_marginStart="10dp"
+                android:text="--:--"
+                android:textColor="@color/text_dim"
+                android:textSize="12sp" />
+        </LinearLayout>
+
+        <!-- 歌词区铺满顶栏与底部控件之间的可用高度，上下可滑动查看全量歌词，当前行居中高亮 -->
+        <FrameLayout
             android:layout_width="match_parent"
             android:layout_height="0dp"
             android:layout_weight="1"
-            android:gravity="center_vertical"
-            android:orientation="vertical"
-            android:paddingTop="4dp"
-            android:paddingBottom="4dp">
+            android:clipChildren="true"
+            android:clipToPadding="true">
 
-            <TextView
-                android:id="@+id/lyricLine0"
-                style="@style/LyricLine" />
-            <TextView
-                android:id="@+id/lyricLine1"
-                style="@style/LyricLine" />
-            <TextView
-                android:id="@+id/lyricLine2"
-                style="@style/LyricLine" />
-            <TextView
-                android:id="@+id/lyricLine3"
-                style="@style/LyricLine" />
-            <TextView
-                android:id="@+id/lyricLine4"
-                style="@style/LyricLine" />
-            <TextView
-                android:id="@+id/lyricLine5"
-                style="@style/LyricLine" />
-            <TextView
-                android:id="@+id/lyricLine6"
-                style="@style/LyricLine" />
-        </LinearLayout>
+            <ScrollView
+                android:id="@+id/lyricScroll"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:overScrollMode="never"
+                android:scrollbars="none">
+
+                <LinearLayout
+                    android:id="@+id/lyricBox"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical" />
+            </ScrollView>
+        </FrameLayout>
     </LinearLayout>
 
     <FrameLayout

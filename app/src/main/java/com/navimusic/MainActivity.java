@@ -13,6 +13,7 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.IBinder;
+import android.text.TextUtils;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.MotionEvent;
@@ -27,6 +28,7 @@ import android.widget.ImageButton;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ListView;
+import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 import android.widget.FrameLayout;
@@ -64,7 +66,25 @@ public class MainActivity extends android.app.Activity {
     private float playDownY = 0f;
     private boolean suppressPlayClick = false;
     private final Runnable longPressActivate = this::onPlayLongPress;
-    private TextView[] lyricLines;
+    private ScrollView lyricScroll;
+    private LinearLayout lyricBox;
+    private DualProgressBar songProgress;
+    private TextView remainingText;
+    private final List<TextView> lyricRowViews = new ArrayList<>();
+    private Lyrics currentLyrics = Lyrics.empty();
+    private int currentLyricIndex = -1;
+    private int lyricRowHeight = 0;
+    private float lyricMainSp = 26f;
+    private boolean lyricFollowing = true;
+    private boolean lyricProgrammaticScroll = false;
+    private long lastLyricTapMs = 0L;
+    private int lastLyricTapIndex = -1;
+    private final Runnable clearLyricProgrammatic = () -> lyricProgrammaticScroll = false;
+    private final Runnable resumeLyricFollow = () -> {
+        lyricFollowing = true;
+        renderLyrics(service == null ? null : service.lyrics());
+    };
+    private int downloadPercent = 0;
     private View content;
     private ImageButton searchBtn;
     private ImageButton likeBtn;
@@ -101,6 +121,10 @@ public class MainActivity extends android.app.Activity {
         @Override public void onSongChanged(Song song) {
             songTitle.setText(song == null ? getString(R.string.unknown_song) : song.name);
             songArtist.setText(song == null ? getString(R.string.unknown_artist) : song.artist);
+            lyricFollowing = true;
+            lyricScroll.removeCallbacks(resumeLyricFollow);
+            downloadPercent = service == null ? 0 : service.localSavePercent();
+            updateSongProgress();
             coverSongId = "";
             clearCover();
             loadCover(song);
@@ -114,6 +138,10 @@ public class MainActivity extends android.app.Activity {
         }
         @Override public void onLikeChanged(boolean liked) {
             likeBtn.setImageResource(liked ? R.drawable.ic_heart_filled : R.drawable.ic_heart);
+        }
+        @Override public void onDownloadProgress(int percent) {
+            downloadPercent = percent;
+            updateSongProgress();
         }
         @Override public void onError(String message) {
             if (message != null && !message.isEmpty()) Toast.makeText(MainActivity.this, message, Toast.LENGTH_SHORT).show();
@@ -155,12 +183,34 @@ public class MainActivity extends android.app.Activity {
         clockText = findViewById(R.id.clockText);
         sleepCountdownText = findViewById(R.id.sleepCountdownText);
         content = findViewById(R.id.content);
-        lyricLines = new TextView[]{
-                findViewById(R.id.lyricLine0), findViewById(R.id.lyricLine1),
-                findViewById(R.id.lyricLine2), findViewById(R.id.lyricLine3),
-                findViewById(R.id.lyricLine4), findViewById(R.id.lyricLine5),
-                findViewById(R.id.lyricLine6)
-        };
+        songProgress = findViewById(R.id.songProgress);
+        remainingText = findViewById(R.id.remainingText);
+        lyricScroll = findViewById(R.id.lyricScroll);
+        lyricBox = findViewById(R.id.lyricBox);
+        lyricScroll.setOnTouchListener((v, e) -> {
+            int action = e.getAction();
+            if (action == MotionEvent.ACTION_DOWN || action == MotionEvent.ACTION_MOVE) {
+                lyricFollowing = false;
+                lyricScroll.removeCallbacks(resumeLyricFollow);
+            } else if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+                lyricScroll.removeCallbacks(resumeLyricFollow);
+                lyricScroll.postDelayed(resumeLyricFollow, 5000L);
+            }
+            return false;
+        });
+        lyricScroll.setOnScrollChangeListener((v, x, y, oldX, oldY) -> {
+            if (lyricProgrammaticScroll) return;
+            lyricFollowing = false;
+            lyricScroll.removeCallbacks(resumeLyricFollow);
+            lyricScroll.postDelayed(resumeLyricFollow, 5000L);
+        });
+        lyricScroll.addOnLayoutChangeListener((v, left, top, right, bottom,
+                                               oldLeft, oldTop, oldRight, oldBottom) -> {
+            if (bottom - top != oldBottom - oldTop) {
+                applyLyricPadding();
+                scrollToLyric(currentLyricIndex, false);
+            }
+        });
         searchBtn = findViewById(R.id.searchBtn);
         likeBtn = findViewById(R.id.likeBtn);
         settingsBtn = findViewById(R.id.settingsBtn);
@@ -495,23 +545,105 @@ public class MainActivity extends android.app.Activity {
         applyLyricStyles(compact, landscape || narrow);
     }
 
-    /** 竖屏 7 行、横屏/窄屏 5 行、30% 分屏仅当前行，第 3 行始终为当前歌词。 */
+    /** 竖屏、横屏、30% 分屏统一行高与字号，滚动区域高度由 lyricScroll 决定。 */
     private void applyLyricStyles(boolean compact, boolean wideShort) {
-        int radius = compact ? 0 : (wideShort ? 2 : 3);
-        float mainSp = compact ? 22 : (wideShort ? 24 : 28);
-        for (int i = 0; i < lyricLines.length; i++) {
-            TextView v = lyricLines[i];
-            int off = Math.abs(i - 3);
-            boolean show = off <= radius;
-            v.setVisibility(show ? View.VISIBLE : View.GONE);
-            if (!show) continue;
-            float sp = off == 0 ? mainSp : Math.max(14, mainSp - off * (compact ? 3 : 4));
-            int color = off == 0 ? 0xFFFFC24A
-                    : (off == 1 ? 0xFFE4ECF6 : (off == 2 ? 0xFFB8C6D8 : 0xFF8FA2B9));
-            v.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp);
-            v.setTextColor(color);
-            v.setTypeface(null, off == 0 ? Typeface.BOLD : Typeface.NORMAL);
+        lyricMainSp = compact ? 20 : (wideShort ? 22 : 26);
+        lyricRowHeight = dp(compact ? 40 : (wideShort ? 44 : 52));
+        for (TextView v : lyricRowViews) {
+            v.setTextSize(TypedValue.COMPLEX_UNIT_SP, lyricMainSp);
+            LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) v.getLayoutParams();
+            if (lp != null) lp.height = lyricRowHeight;
         }
+        lyricBox.requestLayout();
+        applyLyricPadding();
+        highlightLyric(currentLyricIndex);
+        scrollToLyric(currentLyricIndex, false);
+    }
+
+    /** 上下留白为半个视口减去半行，使当前行滚动到视口正中。 */
+    private void applyLyricPadding() {
+        if (lyricBox == null || lyricScroll == null || lyricRowHeight <= 0) return;
+        int pad = Math.max(0, (lyricScroll.getHeight() - lyricRowHeight) / 2);
+        if (lyricBox.getPaddingTop() != pad || lyricBox.getPaddingBottom() != pad) {
+            lyricBox.setPadding(0, pad, 0, pad);
+        }
+    }
+
+    private void styleLyricRow(TextView v, boolean active) {
+        v.setTextColor(active ? 0xFFFFC24A : 0xFFB8C6D8);
+        v.setTypeface(null, active ? Typeface.BOLD : Typeface.NORMAL);
+    }
+
+    private void rebuildLyrics(Lyrics l) {
+        currentLyrics = l == null ? Lyrics.empty() : l;
+        currentLyricIndex = -1;
+        lyricBox.removeAllViews();
+        lyricRowViews.clear();
+        for (int i = 0; i < currentLyrics.size(); i++) {
+            TextView v = new TextView(this);
+            v.setText(currentLyrics.at(i));
+            v.setTag(i);
+            v.setGravity(Gravity.CENTER_VERTICAL);
+            v.setSingleLine(true);
+            v.setEllipsize(TextUtils.TruncateAt.END);
+            v.setTextSize(TypedValue.COMPLEX_UNIT_SP, lyricMainSp);
+            v.setPadding(dp(4), 0, dp(4), 0);
+            v.setShadowLayer(6f, 0f, 2f, 0xA6000000);
+            styleLyricRow(v, false);
+            v.setOnClickListener(lyricRowClick);
+            lyricBox.addView(v, new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, lyricRowHeight));
+            lyricRowViews.add(v);
+        }
+        applyLyricPadding();
+    }
+
+    private void highlightLyric(int idx) {
+        if (idx == currentLyricIndex) return;
+        if (currentLyricIndex >= 0 && currentLyricIndex < lyricRowViews.size()) {
+            styleLyricRow(lyricRowViews.get(currentLyricIndex), false);
+        }
+        currentLyricIndex = idx;
+        if (idx >= 0 && idx < lyricRowViews.size()) {
+            styleLyricRow(lyricRowViews.get(idx), true);
+        }
+    }
+
+    private void scrollToLyric(int idx, boolean smooth) {
+        if (idx < 0 || idx >= lyricRowViews.size() || lyricRowHeight <= 0) return;
+        int maxY = Math.max(0, lyricBox.getHeight() - lyricScroll.getHeight());
+        int target = Math.max(0, Math.min(idx * lyricRowHeight, maxY));
+        lyricProgrammaticScroll = true;
+        if (smooth) lyricScroll.smoothScrollTo(0, target);
+        else lyricScroll.scrollTo(0, target);
+        lyricScroll.removeCallbacks(clearLyricProgrammatic);
+        lyricScroll.postDelayed(clearLyricProgrammatic, smooth ? 700L : 120L);
+    }
+
+    private final View.OnClickListener lyricRowClick = v -> {
+        int idx = (Integer) v.getTag();
+        long now = System.currentTimeMillis();
+        if (now - lastLyricTapMs <= 300L && idx == lastLyricTapIndex) {
+            lastLyricTapMs = 0L;
+            onLyricDoubleTap(idx);
+        } else {
+            lastLyricTapMs = now;
+            lastLyricTapIndex = idx;
+        }
+    };
+
+    /** 双击歌词行：定位到该行时间；原本暂停则直接起播，并恢复自动跟随。 */
+    private void onLyricDoubleTap(int idx) {
+        if (service == null || idx < 0 || idx >= currentLyrics.size()) return;
+        long timeMs = currentLyrics.timeAt(idx);
+        boolean wasPaused = !service.isPlaying();
+        service.seekTo((int) timeMs);
+        if (wasPaused) service.resume();
+        lyricFollowing = true;
+        lyricScroll.removeCallbacks(resumeLyricFollow);
+        highlightLyric(idx);
+        scrollToLyric(idx, true);
+        updateSongProgress();
     }
 
     private void setSquare(View v, int size) {
@@ -529,7 +661,11 @@ public class MainActivity extends android.app.Activity {
         @Override public void onSeek(float p) {
             if (service == null) return;
             int duration = service.durationMs();
-            if (duration > 0) renderLyricsAt(service.lyrics(), (int) (duration * p));
+            if (duration > 0) {
+                renderLyricsAt(service.lyrics(), (int) (duration * p));
+                songProgress.setProgress(p, downloadPercent / 100f);
+                remainingText.setText(formatRemaining((int) ((duration * (1f - p) + 999) / 1000)));
+            }
         }
         @Override public void onSeekEnd(float p) {
             if (service != null) {
@@ -537,9 +673,11 @@ public class MainActivity extends android.app.Activity {
                 if (duration > 0) {
                     boolean wasPaused = !service.isPlaying();
                     service.seekTo((int) (duration * p));
-                    if (wasPaused) service.playPause();
+                    if (wasPaused) service.resume();
                 }
             }
+            lyricFollowing = true;
+            lyricScroll.removeCallbacks(resumeLyricFollow);
             deactivateRing();
         }
     };
@@ -577,6 +715,8 @@ public class MainActivity extends android.app.Activity {
 
     private void activateRing() {
         ringActive = true;
+        lyricFollowing = true;
+        lyricScroll.removeCallbacks(resumeLyricFollow);
         // 播放键关闭点击但保留触摸监听，以承接长按那一根手指的后续划动
         playBtn.setClickable(false);
         if (service != null) {
@@ -641,24 +781,41 @@ public class MainActivity extends android.app.Activity {
             updateClock();
             if (service != null && !playProgress.isScrubbing()) {
                 renderLyrics(service.lyrics());
-                int duration = service.durationMs();
-                playProgress.setProgress(duration > 0 ? (float) service.positionMs() / duration : 0f);
+                updateSongProgress();
             }
             ticker.postDelayed(this, 200);
         }
     };
+
+    private void updateSongProgress() {
+        if (songProgress == null || remainingText == null) return;
+        int duration = service == null ? 0 : service.durationMs();
+        int pos = service == null ? 0 : service.positionMs();
+        float p = duration > 0 ? Math.max(0f, Math.min(1f, (float) pos / duration)) : 0f;
+        songProgress.setProgress(p, downloadPercent / 100f);
+        int leftSec = duration > 0 ? Math.max(0, (duration - pos + 999) / 1000) : -1;
+        remainingText.setText(leftSec < 0 ? "--:--" : formatRemaining(leftSec));
+    }
+
+    private static String formatRemaining(int totalSec) {
+        int h = totalSec / 3600;
+        int m = (totalSec % 3600) / 60;
+        int s = totalSec % 60;
+        return h > 0
+                ? String.format(java.util.Locale.getDefault(), "-%d:%02d:%02d", h, m, s)
+                : String.format(java.util.Locale.getDefault(), "-%02d:%02d", m, s);
+    }
 
     private void renderLyrics(Lyrics l) {
         renderLyricsAt(l, service == null ? 0 : service.positionMs());
     }
 
     private void renderLyricsAt(Lyrics l, int posMs) {
-        int idx = (l == null || l.size() == 0) ? -1 : Math.max(0, l.indexAt(posMs));
-        for (int i = 0; i < lyricLines.length; i++) {
-            TextView v = lyricLines[i];
-            if (v.getVisibility() != View.VISIBLE) continue;
-            int target = idx < 0 ? -1 : idx + (i - 3);
-            v.setText(target >= 0 && target < l.size() ? l.at(target) : "");
+        if (l != currentLyrics) rebuildLyrics(l);
+        int idx = (currentLyrics.size() == 0) ? -1 : Math.max(0, currentLyrics.indexAt(posMs));
+        highlightLyric(idx);
+        if (lyricFollowing || playProgress.isScrubbing()) {
+            scrollToLyric(idx, !playProgress.isScrubbing());
         }
     }
 

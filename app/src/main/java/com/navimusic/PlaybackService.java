@@ -44,8 +44,10 @@ import androidx.media.session.MediaButtonReceiver;
 
 import org.json.JSONObject;
 
+import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileOutputStream;
+import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.URLDecoder;
 import java.util.ArrayList;
@@ -84,6 +86,7 @@ public class PlaybackService extends Service {
         void onLikeChanged(boolean liked);
         void onError(String message);
         default void onBadChanged() {}
+        default void onDownloadProgress(int percent) {}
     }
 
     private final IBinder binder = new LocalBinder();
@@ -101,6 +104,8 @@ public class PlaybackService extends Service {
     private MediaPlayer nextPlayer;
     // 下一个播放器是否已完成 prepare 并绑定到主播放器，只有就绪才允许手动切歌直接复用
     private boolean nextPrepared = false;
+    // 当前曲目保存到手机本地的进度（0-100），100 表示已完整保存
+    private volatile int localSavePercent = 0;
     // 当前曲目的有效播放区间（毫秒），trimEndMs <= trimStartMs 表示不做裁剪
     private int trimStartMs = 0;
     private int trimEndMs = 0;
@@ -456,6 +461,11 @@ public class PlaybackService extends Service {
         } catch (Exception e) {
             return 0;
         }
+    }
+
+    /** 当前歌曲保存到手机的进度百分比，供首页进度条下载色块展示。 */
+    public int localSavePercent() {
+        return localSavePercent;
     }
 
     /** 按裁剪后的有效区间定位进度，并重排无缝预载定时器。 */
@@ -951,6 +961,7 @@ public class PlaybackService extends Service {
         final Song s = selected;
         final int gen = ++playGeneration;
         liked = false;
+        initLocalSavePercent(s);
         lyrics = Lyrics.empty();
         notifySongChanged(s);
         notifyLyrics();
@@ -1488,6 +1499,7 @@ public class PlaybackService extends Service {
         }
         playing = true;
         liked = false;
+        initLocalSavePercent(s);
         lyrics = Lyrics.empty();
         notifySongChanged(s);
         notifyLyrics();
@@ -1584,6 +1596,22 @@ public class PlaybackService extends Service {
         });
     }
 
+    private void initLocalSavePercent(Song s) {
+        localSavePercent = (s != null && (s.isLocal() || s.id.startsWith("local:")
+                || Prefs.hasLocal(this, s.safeFileName()))) ? 100 : 0;
+    }
+
+    /** 只上报当前歌曲的保存进度，避免邻曲预下载覆盖首页下载色块。 */
+    private void reportLocalSave(Song s, int percent) {
+        Song cur = current();
+        if (s == null || cur == null || !s.id.equals(cur.id)) return;
+        int value = Math.max(0, Math.min(100, percent));
+        localSavePercent = value;
+        main.post(() -> {
+            for (Callback cb : callbacks) cb.onDownloadProgress(value);
+        });
+    }
+
     private void maybeSaveLocal(Song s) {
         if (!Prefs.autoSave(this) || s == null || s.id.isEmpty()) return;
         if (Prefs.wifiOnly(this) && !isWifi()) return;
@@ -1600,13 +1628,31 @@ public class PlaybackService extends Service {
                     || Prefs.hasLocal(this, name) || s.isLocal();
             final boolean hasLyrics = !LocalMusic.readLyrics(this, s).isEmpty();
             final boolean hasCover = LocalMusic.readCover(this, s) != null;
-            if (hasMp3 && hasLyrics && hasCover) return;
+            if (hasMp3 && hasLyrics && hasCover) {
+                reportLocalSave(s, 100);
+                return;
+            }
             if (!hasMp3) {
                 String url = streamUrl(s);
                 try (Response resp = Api.clientForSave(this).newCall(new Request.Builder().url(url).build()).execute()) {
                     ResponseBody body = resp.body();
                     if (!resp.isSuccessful() || body == null) return;
-                    byte[] mp3 = body.bytes();
+                    long total = body.contentLength();
+                    ByteArrayOutputStream out = new ByteArrayOutputStream(
+                            total > 0 ? (int) Math.min(total, 32 * 1024 * 1024) : 65536);
+                    byte[] buf = new byte[16384];
+                    long read = 0;
+                    try (InputStream in = body.byteStream()) {
+                        int n;
+                        while ((n = in.read(buf)) >= 0) {
+                            out.write(buf, 0, n);
+                            read += n;
+                            if (total > 0) {
+                                reportLocalSave(s, (int) Math.min(99, read * 100 / total));
+                            }
+                        }
+                    }
+                    byte[] mp3 = out.toByteArray();
                     if (mp3.length < 1024) return;
                     // 先落盘歌词与封面，再一并写进 MP3 的 ID3 标签
                     saveLocalExtras(s, !hasLyrics, !hasCover);
@@ -1624,12 +1670,14 @@ public class PlaybackService extends Service {
                     }
                     Prefs.markLocal(this, name);
                     loadLocalSongs();
+                    reportLocalSave(s, 100);
                 } catch (Exception e) {
                     Api.log("save local failed: " + e.getMessage());
                     return;
                 }
             } else {
                 saveLocalExtras(s, !hasLyrics, !hasCover);
+                reportLocalSave(s, 100);
             }
         } finally {
             savingLocalKeys.remove(name);
@@ -1760,6 +1808,23 @@ public class PlaybackService extends Service {
         fadeInStart = SystemClock.uptimeMillis();
         fadeInRunning = true;
         main.postDelayed(fadeInTick, 40);
+    }
+
+    /** 暂停状态从当前定位直接续播，保留 seek 位置、不重建播放器（歌词双击/划圈定位起播）。 */
+    public void resume() {
+        if (!ready || player == null || current() == null || playing) return;
+        try {
+            applyPlaybackVolume(0f);
+            player.start();
+            playing = true;
+            updateSession();
+            notifyPlayState();
+            scheduleGapless(playGeneration, current());
+            startFadeIn();
+            Api.log("resume from " + positionMs() + "ms");
+        } catch (Exception e) {
+            Api.log("resume failed: " + e.getMessage());
+        }
     }
 
     /** 其他声音停止且焦点归还后，从静音渐进恢复播放，避免突然大声。 */
