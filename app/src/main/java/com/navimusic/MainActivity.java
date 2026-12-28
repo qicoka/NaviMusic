@@ -508,9 +508,19 @@ public class MainActivity extends android.app.Activity {
                 && checkSelfPermission(Manifest.permission.READ_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED) {
             need.add(Manifest.permission.READ_EXTERNAL_STORAGE);
         }
+        if (Build.VERSION.SDK_INT >= 31
+                && checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED) {
+            need.add(Manifest.permission.BLUETOOTH_CONNECT);
+        }
         if (!need.isEmpty()) {
             requestPermissions(need.toArray(new String[0]), REQ_PERMISSIONS);
         }
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == REQ_PERMISSIONS) PlaybackService.start(this);
     }
 
     @Override

@@ -1,13 +1,19 @@
 package com.navimusic;
 
+import android.Manifest;
 import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.app.Service;
+import android.bluetooth.BluetoothAdapter;
+import android.bluetooth.BluetoothProfile;
+import android.content.BroadcastReceiver;
 import android.content.ContentValues;
 import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
+import android.content.pm.PackageManager;
 import android.content.pm.ServiceInfo;
 import android.graphics.BitmapFactory;
 import android.media.AudioAttributes;
@@ -24,6 +30,7 @@ import android.os.Build;
 import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.provider.MediaStore;
 import android.widget.Toast;
 
@@ -79,6 +86,9 @@ public class PlaybackService extends Service {
     private final IBinder binder = new LocalBinder();
     private final List<Callback> callbacks = new ArrayList<>();
     private final ExecutorService io = Executors.newSingleThreadExecutor();
+    // 预下载独立线程：不影响当前歌曲起播与无缝预载
+    private final ExecutorService prefetchIo = Executors.newSingleThreadExecutor();
+    private final Set<String> savingLocalKeys = Collections.synchronizedSet(new HashSet<>());
     private final Handler main = new Handler(Looper.getMainLooper());
 
     private MediaPlayer player;
@@ -107,11 +117,61 @@ public class PlaybackService extends Service {
     private MediaSessionCompat session;
     private AudioManager audioManager;
     private AudioFocusRequest focusRequest;
-    private final AudioManager.OnAudioFocusChangeListener focusListener = focus -> {
-        if (focus == AudioManager.AUDIOFOCUS_LOSS || focus == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT) {
-            pause();
+    private boolean pausedByFocus = false;
+    private boolean duckedByFocus = false;
+    private boolean fadeInRunning = false;
+    private long fadeInStart = 0L;
+    private static final long FADE_IN_MS = 1200L;
+    private final Runnable fadeInTick = new Runnable() {
+        @Override public void run() {
+            if (!fadeInRunning) return;
+            float v = Math.min(1f, (float) (SystemClock.uptimeMillis() - fadeInStart) / FADE_IN_MS);
+            applyPlaybackVolume(v);
+            if (v >= 1f) fadeInRunning = false;
+            else main.postDelayed(this, 40);
         }
     };
+    private AudioManager.OnAudioFocusChangeListener focusListener;
+
+    private AudioManager.OnAudioFocusChangeListener newFocusListener() {
+        return focus -> {
+        switch (focus) {
+            case AudioManager.AUDIOFOCUS_LOSS:
+            case AudioManager.AUDIOFOCUS_LOSS_TRANSIENT:
+                if (playing) {
+                    pause();
+                    pausedByFocus = true;
+                    Api.log("audio focus lost, paused: " + focus);
+                }
+                break;
+            case AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK:
+                if (playing && !duckedByFocus) {
+                    duckedByFocus = true;
+                    cancelFadeIn();
+                    applyPlaybackVolume(0.12f);
+                    Api.log("audio focus duck: volume 0.12");
+                }
+                break;
+            case AudioManager.AUDIOFOCUS_GAIN:
+            case AudioManager.AUDIOFOCUS_GAIN_TRANSIENT:
+            case AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK:
+                if (pausedByFocus) {
+                    pausedByFocus = false;
+                    duckedByFocus = false;
+                    resumeWithFadeIn();
+                } else if (duckedByFocus) {
+                    duckedByFocus = false;
+                    startFadeIn();
+                    Api.log("audio focus gained, fade-in volume");
+                }
+                break;
+            default:
+                break;
+        }
+        };
+    }
+    private BroadcastReceiver btReceiver = null;
+    private boolean btReceiverRegistered = false;
 
     private List<Song> queue = new ArrayList<>();
     private int index = -1;
@@ -166,6 +226,7 @@ public class PlaybackService extends Service {
     public void onCreate() {
         super.onCreate();
         audioManager = (AudioManager) getSystemService(AUDIO_SERVICE);
+        focusListener = newFocusListener();
         completionListener = mp -> {
             if (mp != player) return;
             if (Prefs.playMode(this) == Prefs.MODE_SINGLE && ready) {
@@ -205,6 +266,8 @@ public class PlaybackService extends Service {
             }
             applyEq();
             requestFocus();
+            cancelFadeIn();
+            applyPlaybackVolume(1f);
             if (pendingSeek > 0) {
                 try { mp.seekTo(pendingSeek); } catch (Exception ignored) {}
                 pendingSeek = 0;
@@ -250,6 +313,7 @@ public class PlaybackService extends Service {
         main.postDelayed(btLyricLoop, 300);
         sleepDeadline = Prefs.sleepDeadline(this);
         loadBadIds();
+        registerBtReceiver();
         io.execute(this::loadLocalSongs);
     }
 
@@ -281,6 +345,7 @@ public class PlaybackService extends Service {
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
         MediaButtonReceiver.handleIntent(session, intent);
+        registerBtReceiver();
         if (intent != null) {
             if ("eq_changed".equals(intent.getAction())) applyEq();
             if ("sleep_changed".equals(intent.getAction())) sleepDeadline = Prefs.sleepDeadline(this);
@@ -592,6 +657,9 @@ public class PlaybackService extends Service {
     }
 
     public void pause() {
+        pausedByFocus = false;
+        duckedByFocus = false;
+        cancelFadeIn();
         cancelGapless();
         cancelWatchdog();
         try {
@@ -752,6 +820,10 @@ public class PlaybackService extends Service {
         saveState();
         ready = false;
         playing = false;
+        pausedByFocus = false;
+        duckedByFocus = false;
+        cancelFadeIn();
+        applyPlaybackVolume(1f);
         cancelGapless();
         trimStartMs = 0;
         trimEndMs = 0;
@@ -759,9 +831,13 @@ public class PlaybackService extends Service {
         updateSession();
         notifyPlayState();
         final String url = streamUrl(s);
-        // 播放第一首时即让 PC 端提前把下一首 MP3 下载好并计算 trim
+        // 播放第一首时即让 PC 端与手机端同步预下载第二首（MP3、歌词、封面、trim）
         final int nextIdx = findNextPlayableIndex();
-        if (nextIdx >= 0) prefetchOnAgent(queue.get(nextIdx));
+        if (nextIdx >= 0) {
+            final Song next = withLocalUri(queue.get(nextIdx));
+            prefetchOnAgent(next);
+            prefetchLocal(next);
+        }
         io.execute(() -> {
             int[] trim = trimFor(s, url);
             main.post(() -> {
@@ -982,31 +1058,49 @@ public class PlaybackService extends Service {
         if (!Prefs.gapless(this) || s == null || s.id.isEmpty()) return new int[]{0, 0};
         int[] cached = LocalMusic.readTrim(this, s);
         if (cached != null) return cached;
+        fetchTrimFromAgent(s);
+        cached = LocalMusic.readTrim(this, s);
+        return cached != null ? cached : new int[]{0, 0};
+    }
+
+    /** 本地没有 trim 时从 PC 端取回并落盘，供本地优先播放直接使用。 */
+    private void fetchTrimFromAgent(Song s) {
+        if (s == null || s.isLocal() || s.id.isEmpty() || LocalMusic.readTrim(this, s) != null) return;
         try {
             JSONObject o = Api.getJson(this, "car/trim", params("id", s.id));
             if (o.optBoolean("ready")) {
                 int a = o.optInt("startMs");
                 int b = o.optInt("endMs");
-                if (b > a) {
-                    LocalMusic.saveTrim(this, s, a, b);
-                    return new int[]{a, b};
-                }
+                if (b > a) LocalMusic.saveTrim(this, s, a, b);
             }
         } catch (Exception e) {
             Api.log("trim fetch failed: " + e.getMessage());
         }
-        return new int[]{0, 0};
     }
 
     /** 让 PC Agent 提前下载下一首 MP3 并后台计算 trim，不阻塞当前播放。 */
     private void prefetchOnAgent(Song s) {
-        if (s == null || s.isLocal() || s.id.isEmpty() || !Prefs.gapless(this)) return;
+        if (s == null || s.isLocal() || s.id.isEmpty()) return;
         Map<String, String> p = params("id", s.id);
         p.put("name", s.name);
         p.put("artist", s.artist);
-        io.execute(() -> {
+        prefetchIo.execute(() -> {
             try { Api.getJson(this, "car/prefetch", p); }
             catch (Exception e) { Api.log("prefetch failed: " + e.getMessage()); }
+        });
+    }
+
+    /** 手机端同样在播放第一首时预下载第二首：复用本地保存机制，同时同步 PC 端 trim。 */
+    private void prefetchLocal(Song s) {
+        if (s == null || s.id.isEmpty() || !Prefs.autoSave(this)) return;
+        if (Prefs.wifiOnly(this) && !isWifi()) return;
+        prefetchIo.execute(() -> {
+            try {
+                saveSongLocal(s);
+                fetchTrimFromAgent(s);
+            } catch (Exception e) {
+                Api.log("local prefetch failed: " + e.getMessage());
+            }
         });
     }
 
@@ -1321,8 +1415,15 @@ public class PlaybackService extends Service {
     private void maybeSaveLocal(Song s) {
         if (!Prefs.autoSave(this) || s == null || s.id.isEmpty()) return;
         if (Prefs.wifiOnly(this) && !isWifi()) return;
+        io.execute(() -> saveSongLocal(s));
+    }
+
+    /** 保存单首歌的 MP3、ID3 标签、歌词与封面；并发预下载时按文件名去重。 */
+    private void saveSongLocal(Song s) {
+        if (s == null || s.id.isEmpty()) return;
         final String name = s.safeFileName();
-        io.execute(() -> {
+        if (!savingLocalKeys.add(name)) return;
+        try {
             final boolean hasMp3 = s.id.startsWith("local:")
                     || Prefs.hasLocal(this, name) || s.isLocal();
             final boolean hasLyrics = !LocalMusic.readLyrics(this, s).isEmpty();
@@ -1358,7 +1459,9 @@ public class PlaybackService extends Service {
             } else {
                 saveLocalExtras(s, !hasLyrics, !hasCover);
             }
-        });
+        } finally {
+            savingLocalKeys.remove(name);
+        }
     }
 
     /** 保存 MP3 时一并落盘歌词与封面，供离线播放直接读取。 */
@@ -1468,6 +1571,97 @@ public class PlaybackService extends Service {
         } else {
             audioManager.abandonAudioFocus(focusListener);
         }
+    }
+
+    private void applyPlaybackVolume(float v) {
+        try { if (player != null) player.setVolume(v, v); } catch (Exception ignored) {}
+        try { if (nextPlayer != null) nextPlayer.setVolume(v, v); } catch (Exception ignored) {}
+    }
+
+    private void cancelFadeIn() {
+        fadeInRunning = false;
+        main.removeCallbacks(fadeInTick);
+    }
+
+    private void startFadeIn() {
+        cancelFadeIn();
+        fadeInStart = SystemClock.uptimeMillis();
+        fadeInRunning = true;
+        main.postDelayed(fadeInTick, 40);
+    }
+
+    /** 其他声音停止且焦点归还后，从静音渐进恢复播放，避免突然大声。 */
+    private void resumeWithFadeIn() {
+        if (player == null || !ready || current() == null || playing) return;
+        try {
+            applyPlaybackVolume(0f);
+            player.start();
+            playing = true;
+            updateSession();
+            notifyPlayState();
+            scheduleGapless(playGeneration, current());
+            startFadeIn();
+            Api.log("audio focus gained, fade-in resume");
+        } catch (Exception e) {
+            Api.log("fade-in resume failed: " + e.getMessage());
+        }
+    }
+
+    /** 监听蓝牙 A2DP 媒体音频连接/断开：连上自动播放，断开暂停。 */
+    private void registerBtReceiver() {
+        if (btReceiverRegistered) return;
+        if (Build.VERSION.SDK_INT >= 31
+                && checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED) {
+            return;
+        }
+        btReceiver = new BroadcastReceiver() {
+            @Override public void onReceive(Context context, Intent intent) {
+                if (!BluetoothAdapter.ACTION_CONNECTION_STATE_CHANGED.equals(intent.getAction())) return;
+                int profile = intent.getIntExtra("android.bluetooth.profile.extra.PROFILE", -1);
+                int state = intent.getIntExtra(BluetoothAdapter.EXTRA_CONNECTION_STATE, -1);
+                if (profile >= 0 && profile != BluetoothProfile.A2DP) return;
+                if (profile < 0) {
+                    // 部分机型广播不带 profile extra，以 A2DP 实际连接状态兜底
+                    BluetoothAdapter adapter = BluetoothAdapter.getDefaultAdapter();
+                    boolean a2dpOn = adapter != null
+                            && adapter.getProfileConnectionState(BluetoothProfile.A2DP) == BluetoothAdapter.STATE_CONNECTED;
+                    if (state == BluetoothAdapter.STATE_CONNECTED && !a2dpOn) return;
+                    if (state == BluetoothAdapter.STATE_DISCONNECTED && a2dpOn) return;
+                }
+                if (state == BluetoothAdapter.STATE_CONNECTED) {
+                    Api.log("bt a2dp connected");
+                    main.postDelayed(PlaybackService.this::autoPlayOnBtConnect, 800);
+                } else if (state == BluetoothAdapter.STATE_DISCONNECTED) {
+                    Api.log("bt a2dp disconnected");
+                    main.post(PlaybackService.this::pause);
+                }
+            }
+        };
+        try {
+            registerReceiver(btReceiver, new IntentFilter(BluetoothAdapter.ACTION_CONNECTION_STATE_CHANGED));
+            btReceiverRegistered = true;
+        } catch (Exception e) {
+            Api.log("register bt receiver failed: " + e.getMessage());
+        }
+    }
+
+    private void autoPlayOnBtConnect() {
+        if (playing) return;
+        int mode = audioManager != null ? audioManager.getMode() : AudioManager.MODE_NORMAL;
+        if (mode == AudioManager.MODE_IN_CALL || mode == AudioManager.MODE_IN_COMMUNICATION) {
+            Api.log("bt autoplay skipped: in call");
+            return;
+        }
+        if (queue.isEmpty()) {
+            List<Song> saved = Prefs.loadQueue(this);
+            if (saved.isEmpty()) return;
+            queue = saved;
+            int idx = Math.max(0, Math.min(Prefs.playbackIndex(this), queue.size() - 1));
+            play(idx, Prefs.playbackPosition(this));
+            return;
+        }
+        if (current() == null) return;
+        play(Math.max(0, index), positionMs());
     }
 
     /** 车机首行标题：开启蓝牙歌词时用当前歌词行复用 AVRCP TITLE，关闭或未命中时显示歌名。 */
@@ -1599,6 +1793,12 @@ public class PlaybackService extends Service {
         super.onDestroy();
         cancelGapless();
         cancelWatchdog();
+        cancelFadeIn();
+        if (btReceiverRegistered && btReceiver != null) {
+            try { unregisterReceiver(btReceiver); } catch (Exception ignored) {}
+            btReceiverRegistered = false;
+            btReceiver = null;
+        }
         main.removeCallbacks(stateSaver);
         main.removeCallbacks(sleepChecker);
         main.removeCallbacks(btLyricLoop);
@@ -1611,5 +1811,6 @@ public class PlaybackService extends Service {
         try { player.release(); } catch (Exception ignored) {}
         try { session.release(); } catch (Exception ignored) {}
         io.shutdownNow();
+        prefetchIo.shutdownNow();
     }
 }
