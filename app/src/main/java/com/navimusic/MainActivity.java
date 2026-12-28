@@ -15,6 +15,7 @@ import android.os.Handler;
 import android.os.IBinder;
 import android.util.TypedValue;
 import android.view.Gravity;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewTreeObserver;
 import android.view.inputmethod.EditorInfo;
@@ -57,6 +58,12 @@ public class MainActivity extends android.app.Activity {
     private long lastClockMinute = -1;
     private long lastCountdownSec = -1;
     private boolean ringActive = false;
+    private boolean playBtnPressed = false;
+    private boolean longPressFired = false;
+    private float playDownX = 0f;
+    private float playDownY = 0f;
+    private boolean suppressPlayClick = false;
+    private final Runnable longPressActivate = this::onPlayLongPress;
     private TextView[] lyricLines;
     private View content;
     private ImageButton searchBtn;
@@ -194,7 +201,46 @@ public class MainActivity extends android.app.Activity {
         settingsBtn.setOnClickListener(v -> startActivity(new Intent(this, SettingsActivity.class)));
         queueBtn.setOnClickListener(v -> startActivity(new Intent(this, QueueActivity.class)));
         prevBtn.setOnClickListener(v -> { if (service != null) service.prev(); });
-        playBtn.setOnClickListener(v -> { if (service != null) service.playPause(); });
+        playBtn.setOnTouchListener((v, e) -> {
+            int action = e.getAction();
+            float x = e.getX();
+            float y = e.getY();
+            if (action == MotionEvent.ACTION_DOWN) {
+                playBtnPressed = true;
+                longPressFired = false;
+                suppressPlayClick = false;
+                playDownX = x;
+                playDownY = y;
+                playBtn.removeCallbacks(longPressActivate);
+                playBtn.postDelayed(longPressActivate, 1000L);
+            } else if (action == MotionEvent.ACTION_MOVE) {
+                if (!longPressFired && playBtnPressed
+                        && Math.hypot(x - playDownX, y - playDownY) > dp(8)) {
+                    playBtnPressed = false;
+                    playBtn.removeCallbacks(longPressActivate);
+                }
+                if (longPressFired) {
+                    float[] p = playBtnToProgress(x, y);
+                    playProgress.moveScrubTo(p[0], p[1]);
+                }
+            } else if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+                playBtnPressed = false;
+                playBtn.removeCallbacks(longPressActivate);
+                if (longPressFired) {
+                    longPressFired = false;
+                    suppressPlayClick = true;
+                    playProgress.endScrub();
+                }
+            }
+            return false;
+        });
+        playBtn.setOnClickListener(v -> {
+            if (ringActive || suppressPlayClick) {
+                suppressPlayClick = false;
+                return;
+            }
+            if (service != null) service.playPause();
+        });
         nextBtn.setOnClickListener(v -> { if (service != null) service.next(); });
 
         searchBtn.setOnClickListener(v -> openSearch());
@@ -496,13 +542,43 @@ public class MainActivity extends android.app.Activity {
         }
     };
 
+    private void onPlayLongPress() {
+        if (!playBtnPressed || ringActive) return;
+        playBtnPressed = false;
+        longPressFired = true;
+        suppressPlayClick = true;
+        activateRing();
+        float[] p = playBtnToProgress(playDownX, playDownY);
+        playProgress.beginScrubAt(p[0], p[1]);
+    }
+
+    private float[] playBtnToProgress(float x, float y) {
+        return new float[]{
+                x + playBtn.getLeft() - playProgress.getLeft(),
+                y + playBtn.getTop() - playProgress.getTop()
+        };
+    }
+
+    private void vibrateShort() {
+        try {
+            android.os.Vibrator v = (android.os.Vibrator) getSystemService(Context.VIBRATOR_SERVICE);
+            if (v == null || !v.hasVibrator()) return;
+            if (Build.VERSION.SDK_INT >= 26) {
+                v.vibrate(android.os.VibrationEffect.createOneShot(
+                        45, android.os.VibrationEffect.DEFAULT_AMPLITUDE));
+            } else {
+                v.vibrate(45);
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
     private void activateRing() {
         ringActive = true;
-        // 激活后红点与中心播放键不再拦截触摸，让从 12 点红点起手的划动直接落到环形进度条
+        // 激活后红点不再拦截触摸，播放键关闭点击但保留触摸监听以承接长按那一根手指的后续划动
         ringHandle.setClickable(false);
         ringHandle.setEnabled(false);
         playBtn.setClickable(false);
-        playBtn.setEnabled(false);
         ringHandle.setScaleX(1.35f);
         ringHandle.setScaleY(1.35f);
         ringHandle.setAlpha(1f);
@@ -511,15 +587,18 @@ public class MainActivity extends android.app.Activity {
             playProgress.setProgress(duration > 0 ? (float) service.positionMs() / duration : 0f);
         }
         playProgress.setActive(true);
+        vibrateShort();
     }
 
     private void deactivateRing() {
         ringActive = false;
+        playBtnPressed = false;
+        longPressFired = false;
+        playBtn.removeCallbacks(longPressActivate);
         playProgress.setActive(false);
         ringHandle.setClickable(true);
         ringHandle.setEnabled(true);
         playBtn.setClickable(true);
-        playBtn.setEnabled(true);
         ringHandle.setScaleX(1f);
         ringHandle.setScaleY(1f);
         ringHandle.setAlpha(0.85f);

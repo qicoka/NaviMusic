@@ -80,29 +80,48 @@ public class RoundProgressView extends View {
         float y = e.getY();
         if (e.getAction() == MotionEvent.ACTION_DOWN) {
             if (!onRing(x, y)) return false;
-            scrubbing = true;
-            anchorProgress = progress;
-            accumDeg = 0f;
-            lastAngle = angleAt(x, y);
-            if (seekListener != null) seekListener.onSeekStart();
+            beginScrubAt(x, y);
             return true;
         }
         if (!scrubbing) return false;
         if (e.getAction() == MotionEvent.ACTION_MOVE) {
-            float cur = angleAt(x, y);
-            float delta = ((cur - lastAngle + 540f) % 360f) - 180f;
-            lastAngle = cur;
-            accumDeg += delta;
-            setProgress(anchorProgress + accumDeg / 360f);
-            if (seekListener != null) seekListener.onSeek(progress);
+            moveScrubTo(x, y);
             return true;
         }
         if (e.getAction() == MotionEvent.ACTION_UP || e.getAction() == MotionEvent.ACTION_CANCEL) {
-            scrubbing = false;
-            if (seekListener != null) seekListener.onSeekEnd(progress);
+            endScrub();
             return true;
         }
         return false;
+    }
+
+    /** 供播放键长按激活后，用同一根手指从播放键位置直接启动划圈。坐标为相对本 View 的像素。 */
+    public void beginScrubAt(float x, float y) {
+        if (!active || scrubbing) return;
+        scrubbing = true;
+        anchorProgress = progress;
+        accumDeg = 0f;
+        lastAngle = angleAt(x, y);
+        if (seekListener != null) seekListener.onSeekStart();
+    }
+
+    public void moveScrubTo(float x, float y) {
+        if (!scrubbing) return;
+        float size = Math.min(getWidth(), getHeight());
+        double dist = Math.hypot(x - getWidth() / 2f, y - getHeight() / 2f);
+        if (dist < size * 0.1f) return; // 圆心附近角度抖动大，移到外圈后再开始累计
+        float cur = angleAt(x, y);
+        float delta = ((cur - lastAngle + 540f) % 360f) - 180f;
+        lastAngle = cur;
+        accumDeg += delta;
+        setProgress(anchorProgress + accumDeg / 360f);
+        if (seekListener != null) seekListener.onSeek(progress);
+    }
+
+    public void endScrub() {
+        if (!scrubbing) return;
+        scrubbing = false;
+        if (seekListener != null) seekListener.onSeekEnd(progress);
     }
 
     @Override
