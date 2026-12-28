@@ -180,6 +180,14 @@ public class MainActivity extends android.app.Activity {
         coverScrim = findViewById(R.id.coverScrim);
         songTitle = findViewById(R.id.songTitle);
         songArtist = findViewById(R.id.songArtist);
+        songArtist.setOnClickListener(v -> {
+            Song cur = service == null ? null : service.current();
+            String artist = cur == null ? "" : cur.artist;
+            if (artist == null) artist = "";
+            artist = artist.trim();
+            if (artist.isEmpty() || getString(R.string.unknown_artist).equals(artist)) return;
+            openSearchForArtist(artist);
+        });
         clockText = findViewById(R.id.clockText);
         sleepCountdownText = findViewById(R.id.sleepCountdownText);
         content = findViewById(R.id.content);
@@ -327,6 +335,18 @@ public class MainActivity extends android.app.Activity {
             InputMethodManager imm = (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
             if (imm != null) imm.showSoftInput(searchInput, InputMethodManager.SHOW_IMPLICIT);
         }, 120);
+    }
+
+    /** 从播放页歌手名进入搜索：直接填入歌手并自动搜索，不弹软键盘。 */
+    private void openSearchForArtist(String artist) {
+        searchOverlay.setVisibility(View.VISIBLE);
+        searchOverlay.animate().cancel();
+        searchOverlay.setAlpha(0f);
+        searchOverlay.setTranslationY(-dp(28));
+        searchOverlay.animate().alpha(1f).translationY(0f).setDuration(220).start();
+        searchInput.setText(artist);
+        searchInput.setSelection(artist.length());
+        doSearch();
     }
 
     private void closeSearch() {
