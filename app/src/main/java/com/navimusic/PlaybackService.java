@@ -965,7 +965,8 @@ public class PlaybackService extends Service {
         cancelGapless();
         trimStartMs = 0;
         trimEndMs = 0;
-        try { player.reset(); } catch (Exception ignored) {}
+        // 直接 reset 从 nextPlayer 提升而来的实例会抛 IllegalStateException，重建干净实例更稳
+        recreatePlayer();
         updateSession();
         notifyPlayState();
         final String url = streamUrl(s);
@@ -1461,6 +1462,7 @@ public class PlaybackService extends Service {
         try { old.setNextMediaPlayer(null); } catch (Exception ignored) {}
         try { old.release(); } catch (Exception ignored) {}
 
+        np.setOnPreparedListener(null);
         player = np;
         nextPlayer = null;
         nextPrepared = false;
