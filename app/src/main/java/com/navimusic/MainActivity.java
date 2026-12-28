@@ -498,6 +498,11 @@ public class MainActivity extends android.app.Activity {
 
     private void activateRing() {
         ringActive = true;
+        // 激活后红点与中心播放键不再拦截触摸，让从 12 点红点起手的划动直接落到环形进度条
+        ringHandle.setClickable(false);
+        ringHandle.setEnabled(false);
+        playBtn.setClickable(false);
+        playBtn.setEnabled(false);
         ringHandle.setScaleX(1.35f);
         ringHandle.setScaleY(1.35f);
         ringHandle.setAlpha(1f);
@@ -511,6 +516,10 @@ public class MainActivity extends android.app.Activity {
     private void deactivateRing() {
         ringActive = false;
         playProgress.setActive(false);
+        ringHandle.setClickable(true);
+        ringHandle.setEnabled(true);
+        playBtn.setClickable(true);
+        playBtn.setEnabled(true);
         ringHandle.setScaleX(1f);
         ringHandle.setScaleY(1f);
         ringHandle.setAlpha(0.85f);
