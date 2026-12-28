@@ -225,16 +225,6 @@
                     android:scaleType="centerInside"
                     android:src="@drawable/ic_play" />
 
-                <View
-                    android:id="@+id/ringHandle"
-                    android:layout_width="24dp"
-                    android:layout_height="16dp"
-                    android:layout_gravity="top|center_horizontal"
-                    android:layout_marginTop="-5dp"
-                    android:background="@drawable/bg_ring_handle"
-                    android:contentDescription="激活划圈定位"
-                    android:alpha="0.85"
-                    android:clickable="true" />
             </FrameLayout>
 
             <ImageButton

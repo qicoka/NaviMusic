@@ -73,7 +73,6 @@ public class MainActivity extends android.app.Activity {
     private ImageButton modeBtn;
     private ImageButton prevBtn;
     private FrameLayout playWrap;
-    private View ringHandle;
     private RoundProgressView playProgress;
     private ImageButton playBtn;
     private ImageButton nextBtn;
@@ -169,15 +168,10 @@ public class MainActivity extends android.app.Activity {
         modeBtn = findViewById(R.id.modeBtn);
         prevBtn = findViewById(R.id.prevBtn);
         playWrap = findViewById(R.id.playWrap);
-        ringHandle = findViewById(R.id.ringHandle);
         playProgress = findViewById(R.id.playProgress);
         playBtn = findViewById(R.id.playBtn);
         nextBtn = findViewById(R.id.nextBtn);
         playProgress.setOnSeekListener(ringSeekListener);
-        ringHandle.setOnClickListener(v -> {
-            if (ringActive) deactivateRing();
-            else activateRing();
-        });
         deactivateRing();
 
         searchOverlay = findViewById(R.id.searchOverlay);
@@ -532,11 +526,19 @@ public class MainActivity extends android.app.Activity {
 
     private final RoundProgressView.OnSeekListener ringSeekListener = new RoundProgressView.OnSeekListener() {
         @Override public void onSeekStart() {}
-        @Override public void onSeek(float p) {}
+        @Override public void onSeek(float p) {
+            if (service == null) return;
+            int duration = service.durationMs();
+            if (duration > 0) renderLyricsAt(service.lyrics(), (int) (duration * p));
+        }
         @Override public void onSeekEnd(float p) {
             if (service != null) {
                 int duration = service.durationMs();
-                if (duration > 0) service.seekTo((int) (duration * p));
+                if (duration > 0) {
+                    boolean wasPaused = !service.isPlaying();
+                    service.seekTo((int) (duration * p));
+                    if (wasPaused) service.playPause();
+                }
             }
             deactivateRing();
         }
@@ -575,13 +577,8 @@ public class MainActivity extends android.app.Activity {
 
     private void activateRing() {
         ringActive = true;
-        // 激活后红点不再拦截触摸，播放键关闭点击但保留触摸监听以承接长按那一根手指的后续划动
-        ringHandle.setClickable(false);
-        ringHandle.setEnabled(false);
+        // 播放键关闭点击但保留触摸监听，以承接长按那一根手指的后续划动
         playBtn.setClickable(false);
-        ringHandle.setScaleX(1.35f);
-        ringHandle.setScaleY(1.35f);
-        ringHandle.setAlpha(1f);
         if (service != null) {
             int duration = service.durationMs();
             playProgress.setProgress(duration > 0 ? (float) service.positionMs() / duration : 0f);
@@ -596,12 +593,7 @@ public class MainActivity extends android.app.Activity {
         longPressFired = false;
         playBtn.removeCallbacks(longPressActivate);
         playProgress.setActive(false);
-        ringHandle.setClickable(true);
-        ringHandle.setEnabled(true);
         playBtn.setClickable(true);
-        ringHandle.setScaleX(1f);
-        ringHandle.setScaleY(1f);
-        ringHandle.setAlpha(0.85f);
     }
 
     private void updateClock() {
@@ -647,20 +639,21 @@ public class MainActivity extends android.app.Activity {
     private final Runnable lyricLoop = new Runnable() {
         @Override public void run() {
             updateClock();
-            if (service != null) {
+            if (service != null && !playProgress.isScrubbing()) {
                 renderLyrics(service.lyrics());
-                if (!playProgress.isScrubbing()) {
-                    int duration = service.durationMs();
-                    playProgress.setProgress(duration > 0 ? (float) service.positionMs() / duration : 0f);
-                }
+                int duration = service.durationMs();
+                playProgress.setProgress(duration > 0 ? (float) service.positionMs() / duration : 0f);
             }
             ticker.postDelayed(this, 200);
         }
     };
 
     private void renderLyrics(Lyrics l) {
-        int pos = service == null ? 0 : service.positionMs();
-        int idx = (l == null || l.size() == 0) ? -1 : Math.max(0, l.indexAt(pos));
+        renderLyricsAt(l, service == null ? 0 : service.positionMs());
+    }
+
+    private void renderLyricsAt(Lyrics l, int posMs) {
+        int idx = (l == null || l.size() == 0) ? -1 : Math.max(0, l.indexAt(posMs));
         for (int i = 0; i < lyricLines.length; i++) {
             TextView v = lyricLines[i];
             if (v.getVisibility() != View.VISIBLE) continue;
