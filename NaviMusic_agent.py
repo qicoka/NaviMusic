@@ -659,8 +659,8 @@ def ensure_local_mp3(song_id: str, filename: str, url: str, expected_size: int =
 
 # 无缝播放的 trim 元数据：由 PC 端扫描缓存 MP3 头尾静音并持久化，手机端只读取，不再本地解码
 TRIM_WINDOW_MS = 20
-TRIM_SCAN_MS = 8.0
-TRIM_THRESHOLD = 250          # 约 -42 dBFS 的 16bit PCM RMS
+TRIM_SCAN_MS = 15.0
+TRIM_THRESHOLD = 180          # 约 -45 dBFS 的 16bit PCM RMS
 TRIM_MARGIN_MS = 40
 TRIM_SAMPLE_RATE = 8000
 TRIM_INFLIGHT: set[str] = set()
@@ -796,6 +796,27 @@ def schedule_trim(song_id: str, target: Path) -> None:
                 TRIM_INFLIGHT.discard(sid)
 
     threading.Thread(target=run, daemon=True).start()
+
+
+def backfill_missing_trims() -> None:
+    """Agent 启动后分批为历史缓存中缺少 trim 的 MP3 补算，不阻塞接口。"""
+    time.sleep(5)
+    with STORE.cache_lock:
+        entries = list(STORE.cache.get("meta", {}).items())
+    cache_dir = Path(STORE.config["cache_dir"])
+    for sid, entry in entries:
+        try:
+            meta = entry.get("data", {}) if isinstance(entry, dict) else {}
+            target = cache_dir / song_filename(meta)
+            if not target.exists() or target.stat().st_size <= 1024:
+                continue
+            if read_trim(str(sid), target):
+                continue
+            compute_and_save_trim(str(sid), target)
+            time.sleep(0.05)
+        except Exception:
+            continue
+    print("trim backfill finished")
 
 
 def download_cached_mp3(song_id: str) -> tuple[Path | None, str]:
@@ -1980,6 +2001,7 @@ def main() -> None:
     print(f"桌面端登录态: {'已自动读取' if imported else '未读取（可在 GUI 点二维码登录）'}")
     print(f"Token: {STORE.config['token']}")
     threading.Thread(target=server.serve_forever, daemon=True).start()
+    threading.Thread(target=backfill_missing_trims, daemon=True).start()
     root = tk.Tk()
     AgentGUI(root, server)
     root.mainloop()

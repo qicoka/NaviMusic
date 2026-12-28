@@ -74,6 +74,8 @@ public class PlaybackService extends Service {
     // 无缝播放：距曲尾 6 秒开始预载下一首，距有效终点 80ms 时切换，避免自然 EOF 造成缝隙
     private static final int GAPLESS_PRELOAD_LEAD_MS = 6000;
     private static final int GAPLESS_CUT_LEAD_MS = 80;
+    // 没有 trim 元数据时提前 2 秒切歌，不等 MP3 尾部的静音播完
+    private static final int NO_TRIM_CUT_LEAD_MS = 2000;
 
     public interface Callback {
         void onSongChanged(Song song);
@@ -1343,7 +1345,8 @@ public class PlaybackService extends Service {
             return;
         }
         if (end <= 0) return;
-        long remain = Math.max(0, end - pos - GAPLESS_CUT_LEAD_MS);
+        long cutLead = (trimEndMs > trimStartMs) ? GAPLESS_CUT_LEAD_MS : NO_TRIM_CUT_LEAD_MS;
+        long remain = Math.max(0, end - pos - cutLead);
         // 起播 2 秒后即提前准备下一首；若距有效终点不足 6 秒则立即准备，保证手动切歌也能命中
         long preloadDelay = Math.min(2000L, Math.max(0, remain - GAPLESS_PRELOAD_LEAD_MS));
         preloadTimer = () -> {
