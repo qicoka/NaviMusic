@@ -13,6 +13,7 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.IBinder;
+import android.os.SystemClock;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
@@ -52,6 +53,9 @@ public class MainActivity extends android.app.Activity {
 
     private TextView songTitle;
     private TextView songArtist;
+    private TextView clockText;
+    private long lastClockMinute = -1;
+    private long lastRingSeek = 0L;
     private TextView[] lyricLines;
     private View content;
     private ImageButton searchBtn;
@@ -140,6 +144,7 @@ public class MainActivity extends android.app.Activity {
         coverScrim = findViewById(R.id.coverScrim);
         songTitle = findViewById(R.id.songTitle);
         songArtist = findViewById(R.id.songArtist);
+        clockText = findViewById(R.id.clockText);
         content = findViewById(R.id.content);
         lyricLines = new TextView[]{
                 findViewById(R.id.lyricLine0), findViewById(R.id.lyricLine1),
@@ -157,6 +162,7 @@ public class MainActivity extends android.app.Activity {
         playProgress = findViewById(R.id.playProgress);
         playBtn = findViewById(R.id.playBtn);
         nextBtn = findViewById(R.id.nextBtn);
+        playProgress.setOnSeekListener(ringSeekListener);
 
         searchOverlay = findViewById(R.id.searchOverlay);
         searchInput = findViewById(R.id.searchInput);
@@ -469,12 +475,50 @@ public class MainActivity extends android.app.Activity {
         return (int) (v * getResources().getDisplayMetrics().density);
     }
 
+    private final RoundProgressView.OnSeekListener ringSeekListener = new RoundProgressView.OnSeekListener() {
+        @Override public void onSeekStart() {
+            lastRingSeek = SystemClock.uptimeMillis();
+        }
+        @Override public void onSeek(float p) {
+            if (service == null) return;
+            long now = SystemClock.uptimeMillis();
+            if (now - lastRingSeek < 150) return;
+            lastRingSeek = now;
+            int duration = service.durationMs();
+            if (duration > 0) service.seekTo((int) (duration * p));
+        }
+        @Override public void onSeekEnd(float p) {
+            if (service == null) return;
+            int duration = service.durationMs();
+            if (duration > 0) service.seekTo((int) (duration * p));
+        }
+    };
+
+    private void updateClock() {
+        if (clockText == null) return;
+        if (!Prefs.showClock(this)) {
+            clockText.setVisibility(View.GONE);
+            return;
+        }
+        long now = System.currentTimeMillis();
+        long minute = now / 60000L;
+        if (minute == lastClockMinute && clockText.getVisibility() == View.VISIBLE) return;
+        lastClockMinute = minute;
+        clockText.setVisibility(View.VISIBLE);
+        String pattern = Prefs.clock24(this) ? "HH:mm" : "h:mm a";
+        clockText.setText(new java.text.SimpleDateFormat(pattern, java.util.Locale.getDefault())
+                .format(new java.util.Date(now)));
+    }
+
     private final Runnable lyricLoop = new Runnable() {
         @Override public void run() {
+            updateClock();
             if (service != null) {
                 renderLyrics(service.lyrics());
-                int duration = service.durationMs();
-                playProgress.setProgress(duration > 0 ? (float) service.positionMs() / duration : 0f);
+                if (!playProgress.isScrubbing()) {
+                    int duration = service.durationMs();
+                    playProgress.setProgress(duration > 0 ? (float) service.positionMs() / duration : 0f);
+                }
             }
             ticker.postDelayed(this, 200);
         }
@@ -539,6 +583,8 @@ public class MainActivity extends android.app.Activity {
     protected void onResume() {
         super.onResume();
         SystemBars.apply(this);
+        lastClockMinute = -1;
+        updateClock();
         if (service != null) service.refreshBadIds();
     }
 

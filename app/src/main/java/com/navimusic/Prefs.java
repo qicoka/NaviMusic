@@ -83,6 +83,23 @@ public final class Prefs {
         sp(c).edit().putBoolean("bt_lyrics", v).apply();
     }
 
+    /** 首页当前时间：默认显示，24 小时制。 */
+    public static boolean showClock(Context c) {
+        return sp(c).getBoolean("show_clock", true);
+    }
+
+    public static void showClock(Context c, boolean v) {
+        sp(c).edit().putBoolean("show_clock", v).apply();
+    }
+
+    public static boolean clock24(Context c) {
+        return sp(c).getBoolean("clock_24", true);
+    }
+
+    public static void clock24(Context c, boolean v) {
+        sp(c).edit().putBoolean("clock_24", v).apply();
+    }
+
     public static boolean hasLocal(Context c, String key) {
         return sp(c).getBoolean("local_" + safeKey(key), false);
     }

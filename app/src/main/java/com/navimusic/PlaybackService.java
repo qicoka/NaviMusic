@@ -448,6 +448,23 @@ public class PlaybackService extends Service {
         }
     }
 
+    /** 按裁剪后的有效区间定位进度，并重排无缝预载定时器。 */
+    public void seekTo(int posMs) {
+        if (!ready || player == null) return;
+        try {
+            int start = Math.max(0, trimStartMs);
+            int end = trimEndMs > trimStartMs ? trimEndMs : player.getDuration();
+            int target = end > start + GAPLESS_CUT_LEAD_MS
+                    ? Math.min(end - GAPLESS_CUT_LEAD_MS, start + Math.max(0, posMs))
+                    : start;
+            player.seekTo(target);
+            scheduleGapless(playGeneration, current());
+            Api.log("seek to " + target + "ms");
+        } catch (Exception e) {
+            Api.log("seek failed: " + e.getMessage());
+        }
+    }
+
     public void setQueue(List<Song> songs, int startIndex) {
         List<Song> base = songs == null ? new ArrayList<>() : new ArrayList<>(songs);
         queue = maybeMixQueue(base, startIndex);

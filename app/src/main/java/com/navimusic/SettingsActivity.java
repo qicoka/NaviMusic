@@ -21,6 +21,8 @@ public class SettingsActivity extends android.app.Activity {
     private EditText tokenInput;
     private Switch gaplessSwitch;
     private Switch btLyricsSwitch;
+    private Switch clockSwitch;
+    private Spinner clockModeSpinner;
     private Switch autoSave;
     private Switch wifiOnly;
     private Switch sleepSwitch;
@@ -40,6 +42,8 @@ public class SettingsActivity extends android.app.Activity {
         tokenInput = findViewById(R.id.tokenInput);
         gaplessSwitch = findViewById(R.id.gaplessSwitch);
         btLyricsSwitch = findViewById(R.id.btLyricsSwitch);
+        clockSwitch = findViewById(R.id.clockSwitch);
+        clockModeSpinner = findViewById(R.id.clockModeSpinner);
         autoSave = findViewById(R.id.autoSaveSwitch);
         wifiOnly = findViewById(R.id.wifiSwitch);
         sleepSwitch = findViewById(R.id.sleepSwitch);
@@ -54,6 +58,23 @@ public class SettingsActivity extends android.app.Activity {
         tokenInput.setText(Prefs.token(this));
         gaplessSwitch.setChecked(Prefs.gapless(this));
         btLyricsSwitch.setChecked(Prefs.btLyrics(this));
+        clockSwitch.setChecked(Prefs.showClock(this));
+        clockModeSpinner.setAdapter(new ArrayAdapter<>(this,
+                android.R.layout.simple_spinner_dropdown_item, new String[]{"24 小时制", "12 小时制"}));
+        clockModeSpinner.setSelection(Prefs.clock24(this) ? 0 : 1);
+        clockModeSpinner.setEnabled(clockSwitch.isChecked());
+        clockModeSpinner.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener() {
+            @Override public void onItemSelected(android.widget.AdapterView<?> parent, android.view.View view, int pos, long id) {
+                Prefs.clock24(SettingsActivity.this, pos == 0);
+                statusText.setText("设置已自动保存");
+            }
+            @Override public void onNothingSelected(android.widget.AdapterView<?> parent) {}
+        });
+        clockSwitch.setOnCheckedChangeListener((btn, checked) -> {
+            Prefs.showClock(SettingsActivity.this, checked);
+            clockModeSpinner.setEnabled(checked);
+            statusText.setText("设置已自动保存");
+        });
         autoSave.setChecked(Prefs.autoSave(this));
         wifiOnly.setChecked(Prefs.wifiOnly(this));
         sleepSwitch.setChecked(Prefs.sleepEnabled(this));
@@ -184,6 +205,8 @@ public class SettingsActivity extends android.app.Activity {
         Prefs.wifiOnly(this, wifiOnly.isChecked());
         Prefs.gapless(this, gaplessSwitch.isChecked());
         Prefs.btLyrics(this, btLyricsSwitch.isChecked());
+        Prefs.showClock(this, clockSwitch.isChecked());
+        Prefs.clock24(this, clockModeSpinner.getSelectedItemPosition() == 0);
         Prefs.eqPreset(this, EqPresets.NAMES[eqSpinner.getSelectedItemPosition()]);
     }
 }
