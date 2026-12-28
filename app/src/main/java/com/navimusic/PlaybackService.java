@@ -97,6 +97,8 @@ public class PlaybackService extends Service {
 
     private MediaPlayer player;
     private MediaPlayer nextPlayer;
+    // 下一个播放器是否已完成 prepare 并绑定到主播放器，只有就绪才允许手动切歌直接复用
+    private boolean nextPrepared = false;
     // 当前曲目的有效播放区间（毫秒），trimEndMs <= trimStartMs 表示不做裁剪
     private int trimStartMs = 0;
     private int trimEndMs = 0;
@@ -868,7 +870,15 @@ public class PlaybackService extends Service {
 
     public void next() {
         int target = findNextPlayableIndex();
-        if (target >= 0) play(target);
+        if (target < 0) return;
+        Song targetSong = target < queue.size() ? queue.get(target) : null;
+        // 手动点下一曲时若目标与已就绪的无缝预载播放器一致，直接提升，省去重新建流与缓冲
+        if (Prefs.gapless(this) && nextPrepared && nextPlayer != null && nextSong != null
+                && target == nextIndex && targetSong != null && nextSong.id.equals(targetSong.id)) {
+            promoteNext(playGeneration);
+            return;
+        }
+        play(target);
     }
 
     public void prev() {
@@ -1266,6 +1276,7 @@ public class PlaybackService extends Service {
     private void releaseNextPlayerOnly() {
         MediaPlayer np = nextPlayer;
         nextPlayer = null;
+        nextPrepared = false;
         nextSong = null;
         nextIndex = -1;
         nextTrimStartMs = 0;
@@ -1321,7 +1332,8 @@ public class PlaybackService extends Service {
         }
         if (end <= 0) return;
         long remain = Math.max(0, end - pos - GAPLESS_CUT_LEAD_MS);
-        long preloadDelay = Math.max(0, remain - GAPLESS_PRELOAD_LEAD_MS);
+        // 起播 2 秒后即提前准备下一首；若距有效终点不足 6 秒则立即准备，保证手动切歌也能命中
+        long preloadDelay = Math.min(2000L, Math.max(0, remain - GAPLESS_PRELOAD_LEAD_MS));
         preloadTimer = () -> {
             preloadTimer = null;
             preloadNext(gen);
@@ -1387,7 +1399,7 @@ public class PlaybackService extends Service {
                 return;
             }
             try { if (trim[0] > 0) mp.seekTo(trim[0]); } catch (Exception ignored) {}
-            try { player.setNextMediaPlayer(mp); } catch (Exception ignored) {}
+            try { player.setNextMediaPlayer(mp); nextPrepared = true; } catch (Exception ignored) {}
             Api.log("gapless preloaded: " + s.name);
         });
         np.setOnCompletionListener(completionListener);
@@ -1404,6 +1416,7 @@ public class PlaybackService extends Service {
             if (s.isLocal()) np.setDataSource(this, Uri.parse(url));
             else np.setDataSource(url);
             nextPlayer = np;
+            nextPrepared = false;
             nextSong = s;
             nextIndex = idx;
             nextTrimStartMs = trim[0];
@@ -1435,6 +1448,7 @@ public class PlaybackService extends Service {
 
         player = np;
         nextPlayer = null;
+        nextPrepared = false;
         nextSong = null;
         index = nextIndex;
         if (Prefs.playMode(this) == Prefs.MODE_SHUFFLE) advanceShuffle(index);
