@@ -743,6 +743,67 @@ public class PlaybackService extends Service {
         return -1;
     }
 
+    /** 按当前播放模式列出后续最多 limit 首可播歌曲（第二首、第三首…），乱序沿用固定洗牌表。 */
+    private List<Integer> upcomingPlayableIndices(int limit) {
+        List<Integer> out = new ArrayList<>();
+        int n = queue.size();
+        if (n <= 1 || limit <= 0) return out;
+        Set<Integer> seen = new HashSet<>();
+        seen.add(index);
+        if (Prefs.playMode(this) == Prefs.MODE_SHUFFLE && !localInterleave) {
+            if (shuffleOrder.isEmpty() || shuffleCursor < 0) rebuildShuffleOrder(index);
+            if (shuffleCursor >= shuffleOrder.size() - 1) rebuildShuffleOrder(index);
+            for (int pos = shuffleCursor + 1; pos < shuffleOrder.size() && out.size() < limit; pos++) {
+                int cand = shuffleOrder.get(pos);
+                if (cand < 0 || cand >= n || !seen.add(cand)) continue;
+                Song s = queue.get(cand);
+                if (s == null || s.id.isEmpty()) continue;
+                synchronized (badIds) {
+                    if (!badIds.contains(s.id)) out.add(cand);
+                }
+            }
+        } else {
+            for (int k = 1; k < n && out.size() < limit; k++) {
+                int cand = (index + k) % n;
+                Song s = queue.get(cand);
+                if (s == null || s.id.isEmpty()) continue;
+                synchronized (badIds) {
+                    if (!badIds.contains(s.id)) out.add(cand);
+                }
+            }
+        }
+        return out;
+    }
+
+    /** 与 prev() 共用的上一首索引：乱序模式按固定洗牌表回退，其余模式按队列倒序。 */
+    private int findPrevPlayableIndex() {
+        int n = queue.size();
+        if (n <= 1) return -1;
+        if (Prefs.playMode(this) == Prefs.MODE_SHUFFLE && !localInterleave) {
+            if (shuffleOrder.isEmpty() || shuffleCursor <= 0) return -1;
+            for (int pos = shuffleCursor - 1; pos >= 0; pos--) {
+                int cand = shuffleOrder.get(pos);
+                if (cand < 0 || cand >= n || cand == index) continue;
+                Song s = queue.get(cand);
+                if (s == null || s.id.isEmpty()) continue;
+                synchronized (badIds) {
+                    if (!badIds.contains(s.id)) return cand;
+                }
+            }
+            return -1;
+        }
+        for (int k = 1; k < n; k++) {
+            int cand = (index - k + n) % n;
+            if (cand == index) continue;
+            Song s = queue.get(cand);
+            if (s == null || s.id.isEmpty()) continue;
+            synchronized (badIds) {
+                if (!badIds.contains(s.id)) return cand;
+            }
+        }
+        return -1;
+    }
+
     public void setPlayMode(int mode) {
         Prefs.playMode(this, mode);
         refreshBadIds();
@@ -758,8 +819,8 @@ public class PlaybackService extends Service {
     }
 
     public void prev() {
-        if (queue.isEmpty()) return;
-        play((index - 1 + queue.size()) % queue.size());
+        int target = findPrevPlayableIndex();
+        if (target >= 0) play(target);
     }
 
     private void play(int i) {
@@ -831,13 +892,8 @@ public class PlaybackService extends Service {
         updateSession();
         notifyPlayState();
         final String url = streamUrl(s);
-        // 播放第一首时即让 PC 端与手机端同步预下载第二首（MP3、歌词、封面、trim）
-        final int nextIdx = findNextPlayableIndex();
-        if (nextIdx >= 0) {
-            final Song next = withLocalUri(queue.get(nextIdx));
-            prefetchOnAgent(next);
-            prefetchLocal(next);
-        }
+        // 播放第一首时即让 PC 端与手机端同步预下载第二首、第三首与上一首（MP3、歌词、封面、trim）
+        prefetchNeighbors();
         io.execute(() -> {
             int[] trim = trimFor(s, url);
             main.post(() -> {
@@ -1090,7 +1146,7 @@ public class PlaybackService extends Service {
         });
     }
 
-    /** 手机端同样在播放第一首时预下载第二首：复用本地保存机制，同时同步 PC 端 trim。 */
+    /** 手机端同样在播放第一首时预下载邻曲：复用本地保存机制，同时同步 PC 端 trim。 */
     private void prefetchLocal(Song s) {
         if (s == null || s.id.isEmpty() || !Prefs.autoSave(this)) return;
         if (Prefs.wifiOnly(this) && !isWifi()) return;
@@ -1102,6 +1158,25 @@ public class PlaybackService extends Service {
                 Api.log("local prefetch failed: " + e.getMessage());
             }
         });
+    }
+
+    /** PC 端与手机端按「第二首 → 第三首 → 上一首」顺序预下载，去重且不阻塞当前播放。 */
+    private void prefetchNeighbors() {
+        List<Song> targets = new ArrayList<>();
+        for (int idx : upcomingPlayableIndices(2)) {
+            if (idx >= 0 && idx < queue.size()) targets.add(withLocalUri(queue.get(idx)));
+        }
+        int prevIdx = findPrevPlayableIndex();
+        if (prevIdx >= 0 && prevIdx < queue.size()) targets.add(withLocalUri(queue.get(prevIdx)));
+        Set<String> seen = new HashSet<>();
+        List<String> picked = new ArrayList<>();
+        for (Song target : targets) {
+            if (target == null || target.id.isEmpty() || !seen.add(target.id)) continue;
+            picked.add(target.name);
+            prefetchOnAgent(target);
+            prefetchLocal(target);
+        }
+        Api.log("prefetch neighbors: " + picked);
     }
 
     private void cancelTimersOnly() {
