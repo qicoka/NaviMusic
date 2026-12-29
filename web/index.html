@@ -1,0 +1,114 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<title>NaviMusic · 网页版</title>
+<link rel="stylesheet" href="style.css?v=2">
+</head>
+<body>
+<div class="layout">
+  <aside class="sidebar" id="sidebar">
+    <div class="brand"><span class="brand-logo">♪</span><div><b>NaviMusic</b><small>网页版 · PC Agent</small></div></div>
+    <div class="conn" id="connBadge">未连接</div>
+    <nav class="nav" id="nav"></nav>
+    <div class="side-foot"><button type="button" class="ghost-btn" onclick="openSettings()">⚙ 设置 / Agent</button></div>
+  </aside>
+
+  <main class="main">
+    <header class="topbar">
+      <button type="button" class="icon-btn mobile-only" onclick="toggleSidebar()">☰</button>
+      <div class="top-title" id="viewTitle">每日推荐</div>
+      <div class="top-actions">
+        <button type="button" class="icon-btn" id="btnRefresh" title="强制刷新（绕过 Agent 缓存）" onclick="refreshView()">↻</button>
+        <button type="button" class="icon-btn" title="设置" onclick="openSettings()">⚙</button>
+      </div>
+    </header>
+    <div class="content" id="content"></div>
+  </main>
+</div>
+
+<div class="toast-wrap" id="toastWrap"></div>
+
+<div class="player-bar" id="playerBar">
+  <div class="pb-progress"><div class="pb-progress-fill" id="pbFill"></div><input type="range" id="pbSeek" min="0" max="100" value="0" step="0.1" aria-label="播放进度" oninput="seekByRange(this.value)"></div>
+  <div class="pb-left">
+    <div class="pb-cover" id="pbCover" onclick="toggleFull()"></div>
+    <div class="pb-meta" onclick="toggleFull()"><div class="pb-name" id="pbName">暂无播放</div><div class="pb-artist" id="pbArtist">选择歌曲开始播放</div></div>
+    <button type="button" class="icon-btn like-btn" id="pbLike" title="喜欢" onclick="toggleLike()">♡</button>
+  </div>
+  <div class="pb-center">
+    <button type="button" class="icon-btn" title="上一曲" onclick="prevSong()">⏮</button>
+    <button type="button" class="play-btn" id="pbPlay" title="播放/暂停" onclick="togglePlay()">▶</button>
+    <button type="button" class="icon-btn" title="下一曲" onclick="nextSong(true)">⏭</button>
+    <div class="pb-time"><span id="pbCur">0:00</span> / <span id="pbDur">0:00</span></div>
+  </div>
+  <div class="pb-right">
+    <button type="button" class="mode-btn" id="pbMode" title="播放模式：顺序" onclick="cycleMode()">⇄</button>
+    <button type="button" class="icon-btn" title="定时停止" onclick="openSleepModal()">⏲<span id="sleepTag"></span></button>
+    <div class="vol-wrap"><span>🔊</span><input type="range" id="pbVol" min="0" max="1" step="0.01" aria-label="音量" oninput="setVolume(this.value)"></div>
+    <button type="button" class="icon-btn" title="播放队列" onclick="toggleQueue()">☰</button>
+    <button type="button" class="icon-btn" title="展开播放页" onclick="toggleFull()">⤢</button>
+  </div>
+</div>
+
+<div class="full-player" id="fullPlayer">
+  <div class="fp-bg" id="fpBg"></div>
+  <div class="fp-inner">
+    <div class="fp-head">
+      <button type="button" class="icon-btn" onclick="toggleFull()">⌄</button>
+      <div class="fp-hint">NaviMusic</div>
+      <button type="button" class="icon-btn" onclick="toggleQueue()">☰ 队列</button>
+    </div>
+    <div class="fp-body">
+      <div class="fp-cover-wrap"><div class="fp-cover" id="fpCover"></div></div>
+      <div class="fp-lyric" id="fpLyric"><div class="lyric-empty">暂无歌词</div></div>
+    </div>
+    <div class="fp-foot">
+      <div class="fp-title"><b id="fpName">暂无播放</b><span id="fpArtist"></span></div>
+      <div class="fp-seek"><input type="range" id="fpSeek" min="0" max="100" value="0" step="0.1" aria-label="播放进度" oninput="seekByRange(this.value)"><div><span id="fpCur">0:00</span><span id="fpDur">0:00</span></div></div>
+      <div class="fp-controls">
+        <button type="button" class="icon-btn" id="fpMode" title="播放模式：顺序" onclick="cycleMode()">⇄</button>
+        <button type="button" class="icon-btn" onclick="prevSong()">⏮</button>
+        <button type="button" class="play-btn big" id="fpPlay" onclick="togglePlay()">▶</button>
+        <button type="button" class="icon-btn" onclick="nextSong(true)">⏭</button>
+        <button type="button" class="icon-btn" id="fpLike" onclick="toggleLike()">♡</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="drawer-mask" id="queueMask" onclick="toggleQueue(false)"></div>
+<aside class="queue-drawer" id="queueDrawer">
+  <div class="q-head"><b>播放队列 <span id="qCount">0</span></b><div><button type="button" class="ghost-btn" onclick="clearQueue()">清空</button><button type="button" class="icon-btn" onclick="toggleQueue(false)">✕</button></div></div>
+  <div class="q-list" id="qList"></div>
+</aside>
+
+<div class="modal-mask" id="settingsModal">
+  <div class="modal">
+    <h3>连接 NaviMusic PC Agent</h3>
+    <p class="modal-tip">在 PC Agent 的 GUI 或 <code>NaviMusic_config.json</code> 中查看 Token；地址填 Agent 监听地址（含 http:// 与端口）。配置仅保存在当前浏览器 localStorage。</p>
+    <div class="field"><label>Agent URL</label><input id="setUrl" type="text" placeholder="http://你的域名:30488/" autocomplete="off"></div>
+    <div class="field"><label>X-Player-Token</label><input id="setToken" type="text" placeholder="NaviMusic_config.json 中的 token" autocomplete="off"></div>
+    <div class="conn-result" id="connResult"></div>
+    <div class="modal-actions">
+      <button type="button" class="ghost-btn" onclick="closeSettings()">关闭</button>
+      <button type="button" class="ghost-btn" onclick="testConnection()">测试连接</button>
+      <button type="button" class="primary-btn" onclick="saveSettings()">保存并加载</button>
+    </div>
+    <div class="modal-note">若网页为 HTTPS 而 Agent 为 HTTP，浏览器会拦截直连请求，请改用 HTTP 访问本页面或为 Agent 配置 HTTPS 反代。</div>
+  </div>
+</div>
+
+<div class="modal-mask" id="sleepModal">
+  <div class="modal small">
+    <h3>定时停止播放</h3>
+    <div class="sleep-opts" id="sleepOpts"></div>
+    <div class="modal-actions"><button type="button" class="ghost-btn" onclick="closeSleepModal()">关闭</button></div>
+  </div>
+</div>
+
+<audio id="audio" preload="metadata"></audio>
+<script src="app.js?v=2"></script>
+</body>
+</html>
