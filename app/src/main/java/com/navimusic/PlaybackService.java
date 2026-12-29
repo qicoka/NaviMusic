@@ -6,13 +6,9 @@ import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.app.Service;
-import android.bluetooth.BluetoothAdapter;
-import android.bluetooth.BluetoothProfile;
-import android.content.BroadcastReceiver;
 import android.content.ContentValues;
 import android.content.Context;
 import android.content.Intent;
-import android.content.IntentFilter;
 import android.content.pm.PackageManager;
 import android.content.pm.ServiceInfo;
 import android.graphics.BitmapFactory;
@@ -67,6 +63,8 @@ import okhttp3.Response;
 import okhttp3.ResponseBody;
 
 public class PlaybackService extends Service {
+    public static final String ACTION_BT_CONNECTED = "com.navimusic.BT_CONNECTED";
+    public static final String ACTION_BT_DISCONNECTED = "com.navimusic.BT_DISCONNECTED";
     private static final String CHANNEL = "alger_car_playback";
     private static final int NOTIFY_ID = 1;
     private static final int MEDIA_ERR_ABORTED = -38;
@@ -183,9 +181,6 @@ public class PlaybackService extends Service {
         }
         };
     }
-    private BroadcastReceiver btReceiver = null;
-    private boolean btReceiverRegistered = false;
-
     private List<Song> queue = new ArrayList<>();
     // 导入当前播放列表时的来源歌单名称，随队列一起持久化
     private String queueTitle = "";
@@ -328,7 +323,6 @@ public class PlaybackService extends Service {
         main.postDelayed(btLyricLoop, 300);
         sleepDeadline = Prefs.sleepDeadline(this);
         loadBadIds();
-        registerBtReceiver();
         io.execute(this::loadLocalSongs);
     }
 
@@ -360,8 +354,22 @@ public class PlaybackService extends Service {
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
         MediaButtonReceiver.handleIntent(session, intent);
-        registerBtReceiver();
         if (intent != null) {
+            if (ACTION_BT_CONNECTED.equals(intent.getAction())) {
+                if (!NaviMusicApp.isForeground(this)) {
+                    Api.log("bt connected in background, auto play");
+                    main.post(() -> {
+                        autoPlayOnBtConnect();
+                        // ACL 先于 A2DP 路由就绪时补一次，避免首播漏掉
+                        if (!playing) main.postDelayed(this::autoPlayOnBtConnect, 700L);
+                    });
+                } else {
+                    Api.log("bt connected in foreground, skip auto play");
+                }
+            } else if (ACTION_BT_DISCONNECTED.equals(intent.getAction())) {
+                Api.log("bt disconnected, pause");
+                main.post(this::pause);
+            }
             if ("eq_changed".equals(intent.getAction())) applyEq();
             if ("sleep_changed".equals(intent.getAction())) sleepDeadline = Prefs.sleepDeadline(this);
             if ("gapless_changed".equals(intent.getAction())) {
@@ -1844,44 +1852,7 @@ public class PlaybackService extends Service {
         }
     }
 
-    /** 监听蓝牙 A2DP 媒体音频连接/断开：连上自动播放，断开暂停。 */
-    private void registerBtReceiver() {
-        if (btReceiverRegistered) return;
-        if (Build.VERSION.SDK_INT >= 31
-                && checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED) {
-            return;
-        }
-        btReceiver = new BroadcastReceiver() {
-            @Override public void onReceive(Context context, Intent intent) {
-                if (!BluetoothAdapter.ACTION_CONNECTION_STATE_CHANGED.equals(intent.getAction())) return;
-                int profile = intent.getIntExtra("android.bluetooth.profile.extra.PROFILE", -1);
-                int state = intent.getIntExtra(BluetoothAdapter.EXTRA_CONNECTION_STATE, -1);
-                if (profile >= 0 && profile != BluetoothProfile.A2DP) return;
-                if (profile < 0) {
-                    // 部分机型广播不带 profile extra，以 A2DP 实际连接状态兜底
-                    BluetoothAdapter adapter = BluetoothAdapter.getDefaultAdapter();
-                    boolean a2dpOn = adapter != null
-                            && adapter.getProfileConnectionState(BluetoothProfile.A2DP) == BluetoothAdapter.STATE_CONNECTED;
-                    if (state == BluetoothAdapter.STATE_CONNECTED && !a2dpOn) return;
-                    if (state == BluetoothAdapter.STATE_DISCONNECTED && a2dpOn) return;
-                }
-                if (state == BluetoothAdapter.STATE_CONNECTED) {
-                    Api.log("bt a2dp connected");
-                    main.postDelayed(PlaybackService.this::autoPlayOnBtConnect, 800);
-                } else if (state == BluetoothAdapter.STATE_DISCONNECTED) {
-                    Api.log("bt a2dp disconnected");
-                    main.post(PlaybackService.this::pause);
-                }
-            }
-        };
-        try {
-            registerReceiver(btReceiver, new IntentFilter(BluetoothAdapter.ACTION_CONNECTION_STATE_CHANGED));
-            btReceiverRegistered = true;
-        } catch (Exception e) {
-            Api.log("register bt receiver failed: " + e.getMessage());
-        }
-    }
-
+    /** 后台蓝牙连接后立即起播：恢复上次队列与进度，通话中不播。 */
     private void autoPlayOnBtConnect() {
         if (playing) return;
         int mode = audioManager != null ? audioManager.getMode() : AudioManager.MODE_NORMAL;
@@ -2032,11 +2003,6 @@ public class PlaybackService extends Service {
         cancelGapless();
         cancelWatchdog();
         cancelFadeIn();
-        if (btReceiverRegistered && btReceiver != null) {
-            try { unregisterReceiver(btReceiver); } catch (Exception ignored) {}
-            btReceiverRegistered = false;
-            btReceiver = null;
-        }
         main.removeCallbacks(stateSaver);
         main.removeCallbacks(sleepChecker);
         main.removeCallbacks(btLyricLoop);
