@@ -65,7 +65,9 @@ NaviMusic 由两部分组成：手机端 APK 只保存访问 Token、播放状�
 
 公开仓库和 Release 安装包均不包含真实域名、Token 或 Cookie：`Prefs.DEFAULT_URL` 使用 `example.com` 占位，`network_security_config.xml` 通用放行明文 HTTP（不包含任何域名），首次安装后请在设置页填写自己的 API 地址与 Token；本机 `NaviMusic_config.json`、`NaviMusic_cache.json`、`NaviMusic_traffic.db`、`NaviMusic_unplayable.json`、`Music/` 含登录态与缓存，已加入 `.gitignore`，请勿提交或分享。
 
-`X-Player-Token` 在 PC Agent 首次启动时由 `secrets.token_hex(12)` 生成（12 字节加密安全随机数，24 位小写十六进制字符，96 bit 熵），写入本机 `NaviMusic_config.json` 的 `token` 字段后长期复用，没有有效期和自动过期机制；Agent 用 `hmac.compare_digest` 做恒定时间比对，接受 `X-Player-Token` 请求头或 URL 中的 `token=` 参数（供 Android `MediaPlayer` 带鉴权播放）。因此 Token 一旦泄露长期有效，需要手动修改 `NaviMusic_config.json` 的 `token`、重启 Agent，并同步更新 APK 设置页里的 Token；同时建议更换公网入口或限制来源 IP。
+`X-Player-Token` 在 PC Agent 首次启动时由 `secrets.token_hex(12)` 生成（12 字节加密安全随机数，24 位小写十六进制字符，96 bit 熵），写入本机 `NaviMusic_config.json` 的 `token` 字段后长期复用，没有有效期和自动过期机制；Agent 用 `hmac.compare_digest` 做恒定时间比对，接受 `X-Player-Token` 请求头或 URL 中的 `token=` 参数（供 Android `MediaPlayer` 与网页版客户端带鉴权播放）。因此 Token 一旦泄露长期有效，需要手动修改 `NaviMusic_config.json` 的 `token`、重启 Agent，并同步更新 APK 与网页版设置页里的 Token；同时建议更换公网入口或限制来源 IP。
+
+网页版客户端同样只需填写 Agent URL 与 `X-Player-Token`（保存在当前浏览器 localStorage，不写入代码或仓库），不要填写网易云 Cookie / `MUSIC_U`，也不要把真实域名或 Token 写进 `web/` 下的静态文件。
 
 ## 目录结构
 
@@ -73,6 +75,7 @@ NaviMusic 由两部分组成：手机端 APK 只保存访问 Token、播放状�
 |---|---|
 | `NaviMusic-1.49.apk` | 手机端安装包（版本 1.49，亦发布在 GitHub Releases） |
 | `app/` | Android 工程源码（Java、布局、矢量图标、Manifest） |
+| `web/` | 网页版客户端静态文件（`index.html`、`app.js`、`style.css`），浏览器直连 PC Agent `/car/*` |
 | `NaviMusic_agent.py` | PC 端常驻 Agent，监听 `*:30488`，提供 `/car/*`、30 天流量 GUI、不可播放列表与重检 |
 | `NaviMusic_config.json` | Agent 本地配置（Token、Cookie、上游端口、音质、缓存目录；含登录态，已加入 `.gitignore`） |
 | `NaviMusic_traffic.db` | SQLite 近 30 天每日流量统计 |
@@ -124,6 +127,17 @@ GUI 包含近 30 天每日流量图（云端流量与 PC 缓存流量并列双�
 - 「播放后保存到本地」「仅 Wi-Fi 下载」等修改后即自动保存，无需再点保存按钮
 
 要让 AI 协助部署时，可直接说：「按仓库 README 帮我部署 NaviMusic，我手机是 <型号/Android 版本>，电脑 IP 是 <IP>，域名是 <域名>，帮我检查 Agent、端口转发、APK 设置与连接测试。」
+
+### 5. 网页版客户端部署与设置
+
+`web/` 是纯静态网页播放器，无需构建或后端，与 APK 共用同一个 PC Agent。可以直接在浏览器打开 `web/index.html`，或在仓库根目录执行 `cd web && python -m http.server 8080` 后访问 `http://localhost:8080/`；也可把 `web/` 放到同一域名的静态站点/反向代理下（公网建议走 HTTPS，避免 HTTPS 页面加载 HTTP 音频被浏览器拦截）。
+
+首次打开会提示设置，点「立即设置」或右上角设置图标填写两项：
+
+- Agent URL：`http://你的域名:30488/`（局域网调试可用 `http://<电脑IP>:30488/`，需含 `http://` 与端口）
+- X-Player-Token：本机 `NaviMusic_config.json` 中的 `token` 字段，与 APK 设置页一致
+
+点「测试连接」显示连通后保存；URL 与 Token 仅保存在当前浏览器的 localStorage，不写入代码或仓库。网页版只填写 Token，不填写网易云 Cookie / `MUSIC_U`，详见「安全说明」。
 
 ## 功能说明
 
