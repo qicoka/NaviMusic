@@ -24,8 +24,6 @@ public final class BtConnectionReceiver extends BroadcastReceiver {
             if (state == BluetoothAdapter.STATE_CONNECTED) connect = true;
             else if (state == BluetoothAdapter.STATE_DISCONNECTED) disconnect = true;
             else return;
-            // 广播不带 profile extra 时以 A2DP 实际连接状态兜底
-            if (profile < 0 && connect != isA2dpConnected()) return;
         } else if (BluetoothDevice.ACTION_ACL_CONNECTED.equals(action)) {
             connect = isA2dpConnected();
             if (!connect) return;
