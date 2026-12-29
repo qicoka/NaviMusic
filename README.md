@@ -2,7 +2,7 @@
 
 车载极简音乐播放器，面向 Android 7.0（minSdk 24）及以上，配合手机支架与地图分屏使用。应用显示名与包名统一为 `NaviMusic` / `com.navimusic`，本地 PC 服务、缓存目录与数据库均以 `NaviMusic` 命名。
 
-NaviMusic 由两部分组成：手机端 APK 只保存访问 Token、播放状态、EQ 与播放模式，不接触网易云 `MUSIC_U` Cookie；常开电脑上运行 `NaviMusic_agent.py`，监听 `0.0.0.0:30488`，自动读取已登录的 AlgerMusicPlayer 桌面端登录态，向 APK 提供 `/car/*` 接口，并把完整 MP3 缓存到本地 `Music/NaviMusic/`。手机固定访问 `http://你的域名:30488/`，经路由器端口转发落到电脑 Agent。
+NaviMusic 由两部分组成：手机端 APK 只保存访问 Token、播放状态、EQ 与播放模式，不接触网易云 `MUSIC_U` Cookie；常开电脑上运行 `NaviMusic_agent.py`，监听 `0.0.0.0:30488`，自动读取已登录的 [AlgerMusicPlayer](https://github.com/algerkong/AlgerMusicPlayer) 桌面端登录态，向 APK 提供 `/car/*` 接口，并把完整 MP3 缓存到本地 `Music/NaviMusic/`。手机固定访问 `http://你的域名:30488/`，经路由器端口转发落到电脑 Agent。
 
 ## 版本与提交规则
 
@@ -94,7 +94,7 @@ NaviMusic 由两部分组成：手机端 APK 只保存访问 Token、播放状�
 
 ### 1. 电脑端准备
 
-安装并登录 AlgerMusicPlayer（网易云音乐），保持常年运行。其内嵌 API 默认绑定 `127.0.0.1:30488`，因此由 NaviMusic Agent 接手公网/局域网的 `30488`，自动探测上游顺延端口 `30489–30498`（当前配置 `30489`）。确认电脑与手机在同一局域网，并记录电脑局域网 IP（下文用 `<电脑局域网IP>` 代替）。
+安装并登录 [AlgerMusicPlayer](https://github.com/algerkong/AlgerMusicPlayer)（网易云音乐），保持常年运行。其内嵌 API 默认绑定 `127.0.0.1:30488`，因此由 NaviMusic Agent 接手公网/局域网的 `30488`，自动探测上游顺延端口 `30489–30498`（当前配置 `30489`）。确认电脑与手机在同一局域网，并记录电脑局域网 IP（下文用 `<电脑局域网IP>` 代替）。
 
 ### 2. 启动 NaviMusic Agent
 
