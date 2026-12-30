@@ -23,7 +23,7 @@
         <button type="button" class="icon-btn" id="btnRefresh" title="强制刷新（绕过 Agent 缓存）" onclick="refreshView()">↻</button>
         <div class="top-quality-wrap">
           <button type="button" class="icon-btn" title="设置" onclick="openSettings()">⚙</button>
-          <div class="quality-tag" id="qualityTag">较高 192k MP3</div>
+          <select class="quality-tag quality-select" id="qualityTag" title="切换音质（与 PC Agent、APK 同步）" onchange="applyQuality(this.value)"></select>
         </div>
       </div>
     </header>

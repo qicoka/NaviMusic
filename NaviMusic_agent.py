@@ -123,13 +123,18 @@ class Store:
                 requests INTEGER NOT NULL DEFAULT 0,
                 cloud_up INTEGER NOT NULL DEFAULT 0,
                 cloud_down INTEGER NOT NULL DEFAULT 0,
-                cache_down INTEGER NOT NULL DEFAULT 0
+                cache_down INTEGER NOT NULL DEFAULT 0,
+                q_standard INTEGER NOT NULL DEFAULT 0,
+                q_higher INTEGER NOT NULL DEFAULT 0,
+                q_exhigh INTEGER NOT NULL DEFAULT 0,
+                q_lossless INTEGER NOT NULL DEFAULT 0
             )"""
         )
-        # 兼容旧库：补充拆分字段，并把历史统计按来源映射（API→云端，音频→PC 缓存）
+        # 兼容旧库：补充拆分字段与音质请求计数字段，并把历史统计按来源映射（API→云端，音频→PC 缓存）
         cols = {r[1] for r in self.db.execute("PRAGMA table_info(daily)")}
         migrated = False
-        for col in ("cloud_up", "cloud_down", "cache_down"):
+        for col in ("cloud_up", "cloud_down", "cache_down",
+                    "q_standard", "q_higher", "q_exhigh", "q_lossless"):
             if col not in cols:
                 self.db.execute(f"ALTER TABLE daily ADD COLUMN {col} INTEGER NOT NULL DEFAULT 0")
                 migrated = True
@@ -279,11 +284,17 @@ class Store:
         """记录 PC 缓存文件直接回传给手机的流量（已缓存 MP3/封面）。"""
         self._add(audio_down=down, cache_down=down)
 
+    def record_quality(self, level: str) -> None:
+        """记录一次音频流/预下载请求按音质分列的次数。"""
+        key = f"q_{level if level in QUALITY_LEVELS else 'higher'}"
+        self._add(**{key: 1})
+
     def stats(self) -> list[dict]:
         cutoff = (datetime.now().date() - timedelta(days=MAX_DAYS - 1)).isoformat()
         with self.db_lock:
             rows = self.db.execute(
-                """SELECT day, api_up, api_down, audio_down, requests, cloud_up, cloud_down, cache_down
+                """SELECT day, api_up, api_down, audio_down, requests, cloud_up, cloud_down, cache_down,
+                          q_standard, q_higher, q_exhigh, q_lossless
                    FROM daily WHERE day >= ? ORDER BY day DESC""",
                 (cutoff,),
             ).fetchall()
@@ -299,6 +310,10 @@ class Store:
                 "cloud_total": r[5] + r[6],
                 "cache_down": r[7],
                 "total": r[5] + r[6] + r[7],
+                "q_standard": r[8],
+                "q_higher": r[9],
+                "q_exhigh": r[10],
+                "q_lossless": r[11],
             }
             for r in rows
         ]
@@ -1364,6 +1379,7 @@ class AgentHandler(BaseHTTPRequestHandler):
             if not song_id:
                 self._json(400, {"code": 400, "msg": "缺少 id"})
                 return
+            STORE.record_quality(current_quality())
             target, err = download_cached_mp3(song_id)
             if target is None:
                 self._json(200, {"code": 200, "ready": False, "msg": err})
@@ -1560,6 +1576,7 @@ class AgentHandler(BaseHTTPRequestHandler):
         if not song_id:
             self._json(400, {"code": 400, "msg": "缺少 id"})
             return
+        STORE.record_quality(current_quality())
         meta = get_song_meta(song_id)
         target, err = download_cached_mp3(song_id)
         if target is None:
@@ -1934,19 +1951,25 @@ class AgentGUI:
         self.canvas = tk.Canvas(chart_frame, bg="#0F1620", highlightthickness=0)
         self.canvas.pack(fill="both", expand=True)
 
-        table_frame = ttk.LabelFrame(self.root, text="每日明细（云端流量与 PC 缓存流量分开，最多 30 天）", padding=6)
+        table_frame = ttk.LabelFrame(self.root, text="每日明细（云端/PC 缓存分开，含各音质音频请求次数，最多 30 天）", padding=6)
         table_frame.pack(fill="x", padx=12, pady=(0, 8))
-        cols = ("day", "cloud_down", "cloud_up", "cloud_total", "cache_down", "total", "requests")
+        cols = ("day", "cloud_down", "cloud_up", "cloud_total", "cache_down", "total", "requests",
+                "q_standard", "q_higher", "q_exhigh", "q_lossless")
         self.tree = ttk.Treeview(table_frame, columns=cols, show="headings", height=5)
         headings = {
             "day": "日期", "cloud_down": "云端下行", "cloud_up": "云端上行",
             "cloud_total": "云端合计", "cache_down": "PC 缓存",
             "total": "总流量", "requests": "请求数",
+            "q_standard": "标准", "q_higher": "较高",
+            "q_exhigh": "极高", "q_lossless": "无损",
         }
         for c in cols:
             self.tree.heading(c, text=headings[c])
-            self.tree.column(c, width=110, anchor="center")
-        self.tree.column("day", width=120)
+            self.tree.column(c, width=88, anchor="center", stretch=False)
+        self.tree.column("day", width=105)
+        self.tree.column("requests", width=64)
+        for c in ("q_standard", "q_higher", "q_exhigh", "q_lossless"):
+            self.tree.column(c, width=54)
         sb = ttk.Scrollbar(table_frame, orient="vertical", command=self.tree.yview)
         self.tree.configure(yscrollcommand=sb.set)
         self.tree.pack(side="left", fill="both", expand=True)
@@ -2018,6 +2041,7 @@ class AgentGUI:
                 d["day"], fmt_size(d["cloud_down"]), fmt_size(d["cloud_up"]),
                 fmt_size(d["cloud_total"]), fmt_size(d["cache_down"]),
                 fmt_size(d["total"]), d["requests"],
+                d["q_standard"], d["q_higher"], d["q_exhigh"], d["q_lossless"],
             ))
         bad = STORE.bad_items()
         self.bad_count_var.set(f"共 {len(bad)} 首不可播放")

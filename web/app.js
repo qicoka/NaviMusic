@@ -446,15 +446,15 @@ function updateSleepTag(){
 /* ---------- 音质与设置 ---------- */
 function qualityLabel(level){ const f = QUALITY_LEVELS.find(x=>x[0]===level); return f ? f[1] : '较高 192k MP3'; }
 async function refreshQuality(){
-  const sel = $('setQuality');
-  if(sel && !sel.options.length){
-    sel.innerHTML = QUALITY_LEVELS.map(([k,n])=>'<option value="'+k+'">'+n+'</option>').join('');
-  }
+  const tag = $('qualityTag'), sel = $('setQuality');
+  const opts = QUALITY_LEVELS.map(([k,n])=>'<option value="'+k+'">'+n+'</option>').join('');
+  if(tag && !tag.options.length) tag.innerHTML = opts;
+  if(sel && !sel.options.length) sel.innerHTML = opts;
   if(!cfg.url || !cfg.token) return;
   try{
     const d = await api('/car/status');
     const q = QUALITY_LEVELS.some(x=>x[0]===d.quality) ? d.quality : 'higher';
-    $('qualityTag').textContent = qualityLabel(q);
+    if(tag) tag.value = q;
     if(sel) sel.value = q;
   }catch(e){}
 }
@@ -463,7 +463,8 @@ async function applyQuality(level){
   try{
     const d = await api('/car/quality', {level});
     const label = d.label || qualityLabel(level);
-    $('qualityTag').textContent = label;
+    if($('qualityTag')) $('qualityTag').value = level;
+    if($('setQuality')) $('setQuality').value = level;
     toast('已切换为 ' + label + '，PC 与手机按此音质分目录缓存');
   }catch(e){ toast('切换失败：' + (e.message||'未知错误')); refreshQuality(); }
 }
