@@ -89,6 +89,7 @@ public class MainActivity extends android.app.Activity {
     private ImageButton searchBtn;
     private ImageButton likeBtn;
     private ImageButton settingsBtn;
+    private TextView qualityBadge;
     private ImageButton queueBtn;
     private ImageButton modeBtn;
     private ImageButton prevBtn;
@@ -222,6 +223,8 @@ public class MainActivity extends android.app.Activity {
         searchBtn = findViewById(R.id.searchBtn);
         likeBtn = findViewById(R.id.likeBtn);
         settingsBtn = findViewById(R.id.settingsBtn);
+        qualityBadge = findViewById(R.id.qualityBadge);
+        updateQualityBadge();
         queueBtn = findViewById(R.id.queueBtn);
         modeBtn = findViewById(R.id.modeBtn);
         prevBtn = findViewById(R.id.prevBtn);
@@ -756,6 +759,19 @@ public class MainActivity extends android.app.Activity {
         playBtn.setClickable(true);
     }
 
+    /** 首页设置图标下方的音质标识，与设置页音质选择同步。 */
+    private void updateQualityBadge() {
+        if (qualityBadge == null) return;
+        String q = Prefs.quality(this);
+        for (int i = 0; i < Prefs.QUALITY_LEVELS.length; i++) {
+            if (Prefs.QUALITY_LEVELS[i].equals(q)) {
+                qualityBadge.setText(Prefs.QUALITY_LABELS[i]);
+                return;
+            }
+        }
+        qualityBadge.setText(Prefs.QUALITY_LABELS[1]);
+    }
+
     private void updateClock() {
         if (clockText == null) return;
         if (!Prefs.showClock(this)) {
@@ -890,6 +906,7 @@ public class MainActivity extends android.app.Activity {
         lastClockMinute = -1;
         lastCountdownSec = -1;
         updateClock();
+        updateQualityBadge();
         if (service != null) service.refreshBadIds();
     }
 

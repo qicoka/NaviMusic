@@ -1,4 +1,4 @@
-# NaviMusic 1.50
+# NaviMusic 1.51
 
 车载极简音乐播放器，面向 Android 7.0（minSdk 24）及以上，配合手机支架与地图分屏使用。应用显示名与包名统一为 `NaviMusic` / `com.navimusic`，本地 PC 服务、缓存目录与数据库均以 `NaviMusic` 命名。
 
@@ -6,10 +6,11 @@ NaviMusic 由两部分组成：手机端 APK 只保存访问 Token、播放状�
 
 ## 版本与提交规则
 
-当前版本 `1.50`（`versionCode 51`）。此后每次代码修改，`versionName` 递增 `0.01`（如 `1.51`、`1.52`），`versionCode` 加 1，更新 APK 文件名 `NaviMusic-<版本>.apk`，然后提交并推送 GitHub，并在 Releases 发布对应 APK 附件，提交信息写明变更点。README 的版本记录同步更新。
+当前版本 `1.51`（`versionCode 52`）。此后每次代码修改，`versionName` 递增 `0.01`（如 `1.52`、`1.53`），`versionCode` 加 1，更新 APK 文件名 `NaviMusic-<版本>.apk`，然后提交并推送 GitHub，并在 Releases 发布对应 APK 附件，提交信息写明变更点。README 的版本记录同步更新。
 
 | 版本 | 说明 |
 |---|---|
+| 1.51 | 首页设置图标下方新增当前音质中文标识（标准 128k MP3 / 较高 192k MP3 / 极高 320k MP3 / 无损 FLAC），从设置页返回或 `onResume` 自动同步；网页版 `web/` 同步在顶栏设置图标下显示音质标识，设置弹窗新增音质下拉并通过 `/car/quality?level=` 与 PC Agent、APK 联动；修复网页版切歌后主列表「正在播放」与 `♪` 标注仍停留在首曲的问题，改为按当前歌曲 id 增量刷新主列表与队列标注，不重绘整页、不丢失滚动位置 |
 | 1.50 | 四档音质选择（含无损 FLAC）：设置页「播放与音效」新增音质下拉框（标准 128k MP3 / 较高 192k MP3 / 极高 320k MP3 / 无损 FLAC），选择后调用 `/car/quality?level=` 同步 PC Agent 与手机端；PC 缓存改为 `Music/NaviMusic/<quality>/歌曲名 - 作者.<mp3\|flac>`，手机本地保存同步分目录，trim 改为 `.trim/<quality>/<songId>.txt`，`higher` 回退旧根目录 MP3 与旧 trim 复用历史缓存；`/car/stream` 按扩展名返回 `audio/mpeg` 或 `audio/flac`，音频校验支持 `fLaC` 头；FLAC 由 PC Agent 纯 Python 写入 VORBIS_COMMENT（标题/艺术家/唱片集/歌词等）与 PICTURE 内嵌封面，手机端保留原始字节并用 `audio/flac` 写入 MediaStore；本地保存标记按音质区分，避免 MP3 三档同名误判已保存 |
 | 1.49 | 修复 1.48 后遗症：部分机型（MIUI）不向 Manifest 静态接收器投递蓝牙广播，导致蓝牙连上无法自动续播；恢复服务内动态注册监听（A2DP 连接状态、ACL 连接/断开、蓝牙开关），与静态冷启动接收器并存，并对连接/断开做幂等处理；静态接收器放宽缺少 `PROFILE` extra 时的竞态判断 |
 | 1.48 | 蓝牙连接/断开控制加固：改用 Manifest 静态接收器监听 A2DP 连接状态、ACL 连接/断开与蓝牙开关，进程在后台被清理后仍能收到事件；蓝牙连上且 App 处于后台时立即起播（去掉 800ms 固定延迟，通话中跳过，队列为空时恢复持久化队列与进度），App 在前台时不自动播；蓝牙断开立即暂停并保留当前进度供下次连上续播 |
@@ -74,7 +75,7 @@ NaviMusic 由两部分组成：手机端 APK 只保存访问 Token、播放状�
 
 | 文件 | 作用 |
 |---|---|
-| `NaviMusic-1.50.apk` | 手机端安装包（版本 1.50，亦发布在 GitHub Releases） |
+| `NaviMusic-1.51.apk` | 手机端安装包（版本 1.51，亦发布在 GitHub Releases） |
 | `app/` | Android 工程源码（Java、布局、矢量图标、Manifest） |
 | `web/` | 网页版客户端静态文件（`index.html`、`app.js`、`style.css`），浏览器直连 PC Agent `/car/*` |
 | `NaviMusic_agent.py` | PC 端常驻 Agent，监听 `*:30488`，提供 `/car/*`、30 天流量 GUI、不可播放列表与重检 |
@@ -115,7 +116,7 @@ GUI 包含近 30 天每日流量图（云端流量与 PC 缓存流量并列双�
 
 ### 4. 手机安装与设置
 
-从 GitHub Releases 下载 `NaviMusic-1.50.apk`（或使用本仓库同名文件）安装，包名 `com.navimusic`。首次安装若提示 `INSTALL_FAILED_USER_RESTRICTED`，在小米手机「设置 → 开发者选项 → USB 安装（通过 USB 安装应用）」开启并在弹窗点允许；其他品牌需允许「安装未知应用」。
+从 GitHub Releases 下载 `NaviMusic-1.51.apk`（或使用本仓库同名文件）安装，包名 `com.navimusic`。首次安装若提示 `INSTALL_FAILED_USER_RESTRICTED`，在小米手机「设置 → 开发者选项 → USB 安装（通过 USB 安装应用）」开启并在弹窗点允许；其他品牌需允许「安装未知应用」。
 
 打开 NaviMusic → 右上角齿轮进入设置：
 
@@ -140,6 +141,8 @@ GUI 包含近 30 天每日流量图（云端流量与 PC 缓存流量并列双�
 - X-Player-Token：本机 `NaviMusic_config.json` 中的 `token` 字段，与 APK 设置页一致
 
 点「测试连接」显示连通后保存；URL 与 Token 仅保存在当前浏览器的 localStorage，不写入代码或仓库。网页版只填写 Token，不填写网易云 Cookie / `MUSIC_U`，详见「安全说明」。
+
+网页版顶栏设置图标下显示当前音质中文标识，设置弹窗内可切换四档音质（通过 `/car/quality?level=` 同步 PC Agent 与 APK），切歌时歌曲列表与播放队列的「正在播放」标注同步更新。
 
 ## 功能说明
 

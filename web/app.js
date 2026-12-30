@@ -1,5 +1,6 @@
 /* NaviMusic 网页版 · 直连 PC Agent（URL + Token 存 localStorage） */
 const LS_SET = 'nm_settings_v1', LS_STATE = 'nm_state_v1', LS_VIEW = 'nm_view_v1', LS_SLEEP = 'nm_sleep_v1';
+const QUALITY_LEVELS = [['standard','标准 128k MP3'],['higher','较高 192k MP3'],['exhigh','极高 320k MP3'],['lossless','无损 FLAC']];
 const audio = document.getElementById('audio');
 const $ = id => document.getElementById(id);
 
@@ -187,7 +188,7 @@ function songRows(list, opt){
   return '<div class="song-list">'+list.map((s,i)=>{
     const playing = cur && cur.id === s.id;
     const rowClick = opt.onClick !== undefined ? opt.onClick : 'playViewSong('+i+')';
-    return '<div class="song-row'+(playing?' playing':'')+'" onclick="'+rowClick+'">'+
+    return '<div class="song-row'+(playing?' playing':'')+'" data-song-id="'+esc(s.id)+'" data-row-index="'+i+'" onclick="'+rowClick+'">'+
       '<div class="song-idx">'+(playing?'♪':(i+1))+'</div>'+
       '<div class="song-thumb">'+(coverFail.has(s.id)?'':'<img src="'+coverUrl(s.id)+'" alt="" loading="lazy" onerror="onCoverError(\''+esc(s.id)+'\',this)">')+'♪</div>'+
       '<div class="song-main"><div class="song-name">'+esc(s.name)+'</div><div class="song-sub">'+artistHtml(s.artist)+(s.album?' · '+esc(s.album):'')+'</div></div>'+
@@ -254,7 +255,7 @@ function playSong(i, resumeTime){
   $('pbName').textContent = $('fpName').textContent = s.name;
   $('pbArtist').innerHTML = $('fpArtist').innerHTML = artistHtml(s.artist);
   loadLyric(s.id); checkLike(s.id);
-  updatePlayerUI(); renderQueue();
+  updatePlayerUI(); renderQueue(); refreshPlayingRows();
   saveState();
 }
 function togglePlay(){
@@ -308,11 +309,22 @@ function updatePlayerUI(){
 function renderQueue(){
   $('qCount').textContent = st.queue.length;
   $('qList').innerHTML = st.queue.length ? st.queue.map((s,i)=>
-    '<div class="song-row'+(i===st.qIndex?' playing':'')+'" onclick="playSong('+i+')">'+
+    '<div class="song-row'+(i===st.qIndex?' playing':'')+'" data-song-id="'+esc(s.id)+'" data-row-index="'+i+'" onclick="playSong('+i+')">'+
     '<div class="song-idx">'+(i===st.qIndex?'♪':i+1)+'</div>'+
     '<div class="song-main"><div class="song-name">'+esc(s.name)+'</div><div class="song-sub">'+artistHtml(s.artist)+'</div></div>'+
     '<button type="button" class="icon-btn" title="移出队列" onclick="event.stopPropagation();removeQueue('+i+')">✕</button></div>').join('')
     : '<div class="empty">队列为空</div>';
+}
+/** 切歌时增量刷新主列表与队列的「正在播放」标注，避免重绘整页丢失滚动位置。 */
+function refreshPlayingRows(){
+  const cur = curSong();
+  const id = cur ? String(cur.id) : '';
+  document.querySelectorAll('.song-row[data-song-id]').forEach(row=>{
+    const active = !!id && row.getAttribute('data-song-id') === id;
+    row.classList.toggle('playing', active);
+    const idx = row.querySelector('.song-idx');
+    if(idx) idx.textContent = active ? '♪' : String(Number(row.getAttribute('data-row-index')) + 1);
+  });
 }
 function removeQueue(i){ st.queue.splice(i,1); if(st.qIndex>=st.queue.length) st.qIndex=Math.max(0,st.queue.length-1); saveState(); renderQueue(); updatePlayerUI(); }
 function clearQueue(){ st.queue=[]; st.qIndex=0; audio.pause(); audio.removeAttribute('src'); saveState(); renderQueue(); updatePlayerUI(); }
@@ -431,8 +443,31 @@ function updateSleepTag(){
   if(end && left<=0){ localStorage.removeItem(LS_SLEEP); audio.pause(); toast('定时停止：已暂停播放'); }
 }
 
-/* ---------- 设置 ---------- */
-function openSettings(){ $('setUrl').value = cfg.url||''; $('setToken').value = cfg.token||''; $('connResult').textContent=''; $('connResult').className='conn-result'; $('settingsModal').classList.add('open'); }
+/* ---------- 音质与设置 ---------- */
+function qualityLabel(level){ const f = QUALITY_LEVELS.find(x=>x[0]===level); return f ? f[1] : '较高 192k MP3'; }
+async function refreshQuality(){
+  const sel = $('setQuality');
+  if(sel && !sel.options.length){
+    sel.innerHTML = QUALITY_LEVELS.map(([k,n])=>'<option value="'+k+'">'+n+'</option>').join('');
+  }
+  if(!cfg.url || !cfg.token) return;
+  try{
+    const d = await api('/car/status');
+    const q = QUALITY_LEVELS.some(x=>x[0]===d.quality) ? d.quality : 'higher';
+    $('qualityTag').textContent = qualityLabel(q);
+    if(sel) sel.value = q;
+  }catch(e){}
+}
+async function applyQuality(level){
+  if(!QUALITY_LEVELS.some(x=>x[0]===level)) return;
+  try{
+    const d = await api('/car/quality', {level});
+    const label = d.label || qualityLabel(level);
+    $('qualityTag').textContent = label;
+    toast('已切换为 ' + label + '，PC 与手机按此音质分目录缓存');
+  }catch(e){ toast('切换失败：' + (e.message||'未知错误')); refreshQuality(); }
+}
+function openSettings(){ $('setUrl').value = cfg.url||''; $('setToken').value = cfg.token||''; $('connResult').textContent=''; $('connResult').className='conn-result'; $('settingsModal').classList.add('open'); refreshQuality(); }
 function closeSettings(){ $('settingsModal').classList.remove('open'); if(!cfg.url || !cfg.token) toast('请先填写 URL 与 Token 后才能使用'); }
 async function testConnection(){
   const url = $('setUrl').value.trim().replace(/\/+$/,''), token = $('setToken').value.trim();
@@ -445,7 +480,8 @@ async function testConnection(){
     if(r.status===401 || d.code===401) throw new Error('Token 无效');
     if(d.code!==200) throw new Error(d.msg||'连接失败');
     el.className='conn-result ok';
-    el.textContent='已连通 · 上游端口 '+d.upstream_port+' · 桌面端'+(d.logged_in?'已登录':'未登录（请在 PC Agent 扫码登录）');
+    el.textContent='已连通 · 上游端口 '+d.upstream_port+' · 音质 '+(d.quality||'higher')+' · 桌面端'+(d.logged_in?'已登录':'未登录（请在 PC Agent 扫码登录）');
+    refreshQuality();
   }catch(e){ el.className='conn-result err'; el.textContent='连接失败：'+(e.message||'请检查地址、端口与跨域/HTTPS 设置'); }
 }
 function saveSettings(){
@@ -456,6 +492,7 @@ function saveSettings(){
   $('settingsModal').classList.remove('open');
   setConn('已连通', 'ok');
   toast('设置已保存到浏览器');
+  refreshQuality();
   renderView();
 }
 
@@ -484,14 +521,14 @@ setInterval(updateSleepTag, 1000);
   else view.key = 'daily';
   const menuItem = MENU.flatMap(g=>g[2]).find(x=>x[0]===view.key);
   view.title = menuItem ? menuItem[2] : '每日推荐';
-  renderQueue(); updatePlayerUI(); updateSleepTag();
+  renderQueue(); updatePlayerUI(); updateSleepTag(); refreshPlayingRows();
   if(!cfg.url || !cfg.token){
     setConn('未配置', 'err');
     $('content').innerHTML = '<div class="empty"><h2>欢迎使用 NaviMusic 网页版</h2><p>请先填入 PC Agent 的地址与 Token</p><button class="primary-btn" onclick="openSettings()">立即设置</button></div>';
     openSettings();
     return;
   }
-  renderView();
+  renderView(); refreshQuality();
   if(st.queue.length && st.queue[st.qIndex]){
     const s = st.queue[st.qIndex];
     $('pbName').textContent = $('fpName').textContent = s.name;

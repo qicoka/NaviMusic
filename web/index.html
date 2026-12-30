@@ -21,7 +21,10 @@
       <div class="top-title" id="viewTitle">每日推荐</div>
       <div class="top-actions">
         <button type="button" class="icon-btn" id="btnRefresh" title="强制刷新（绕过 Agent 缓存）" onclick="refreshView()">↻</button>
-        <button type="button" class="icon-btn" title="设置" onclick="openSettings()">⚙</button>
+        <div class="top-quality-wrap">
+          <button type="button" class="icon-btn" title="设置" onclick="openSettings()">⚙</button>
+          <div class="quality-tag" id="qualityTag">较高 192k MP3</div>
+        </div>
       </div>
     </header>
     <div class="content" id="content"></div>
@@ -90,6 +93,7 @@
     <p class="modal-tip">在 PC Agent 的 GUI 或 <code>NaviMusic_config.json</code> 中查看 Token；地址填 Agent 监听地址（含 http:// 与端口）。配置仅保存在当前浏览器 localStorage。</p>
     <div class="field"><label>Agent URL</label><input id="setUrl" type="text" placeholder="http://你的域名:30488/" autocomplete="off"></div>
     <div class="field"><label>X-Player-Token</label><input id="setToken" type="text" placeholder="NaviMusic_config.json 中的 token" autocomplete="off"></div>
+    <div class="field"><label>音质（PC 与手机同步，切换后对新播放歌曲生效）</label><select id="setQuality" onchange="applyQuality(this.value)"></select></div>
     <div class="conn-result" id="connResult"></div>
     <div class="modal-actions">
       <button type="button" class="ghost-btn" onclick="closeSettings()">关闭</button>
