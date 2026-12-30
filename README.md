@@ -1,4 +1,4 @@
-# NaviMusic 1.52
+# NaviMusic 1.53
 
 车载极简音乐播放器，面向 Android 7.0（minSdk 24）及以上，配合手机支架与地图分屏使用。应用显示名与包名统一为 `NaviMusic` / `com.navimusic`，本地 PC 服务、缓存目录与数据库均以 `NaviMusic` 命名。
 
@@ -6,10 +6,11 @@ NaviMusic 由两部分组成：手机端 APK 只保存访问 Token、播放状�
 
 ## 版本与提交规则
 
-当前版本 `1.52`（`versionCode 53`）。此后每次代码修改，`versionName` 递增 `0.01`（如 `1.53`、`1.54`），`versionCode` 加 1，更新 APK 文件名 `NaviMusic-<版本>.apk`，然后提交并推送 GitHub，并在 Releases 发布对应 APK 附件，提交信息写明变更点。README 的版本记录同步更新。
+当前版本 `1.53`（`versionCode 54`）。此后每次代码修改，`versionName` 递增 `0.01`（如 `1.54`、`1.55`），`versionCode` 加 1，更新 APK 文件名 `NaviMusic-<版本>.apk`，然后提交并推送 GitHub，并在 Releases 发布对应 APK 附件，提交信息写明变更点。README 的版本记录同步更新。
 
 | 版本 | 说明 |
 |---|---|
+| 1.53 | 首页顶部空间收紧：搜索、喜欢、设置三个图标统一为 44dp（紧凑布局 38dp）并顶部对齐，音质标识仍位于设置图标下方；内容区顶部 padding 由 10dp 降至 6dp，时间行与进度条上边距归零，时间行与进度条整体上移约 24dp，歌词可视区相应增大 |
 | 1.52 | PC Agent 每日明细新增「标准 / 较高 / 极高 / 无损」四列，按请求发生时的音质统计 `/car/stream` 与 `/car/prefetch` 音频请求次数（`daily` 表自动迁移新增 `q_standard`/`q_higher`/`q_exhigh`/`q_lossless`，历史行补 0）；网页版顶栏设置图标下的音质标识改为可直接点击切换的下拉，与设置弹窗音质下拉双向同步，均通过 `/car/quality?level=` 联动 PC Agent 与 APK |
 | 1.51 | 首页设置图标下方新增当前音质中文标识（标准 128k MP3 / 较高 192k MP3 / 极高 320k MP3 / 无损 FLAC），从设置页返回或 `onResume` 自动同步；网页版 `web/` 同步在顶栏设置图标下显示音质标识，设置弹窗新增音质下拉并通过 `/car/quality?level=` 与 PC Agent、APK 联动；修复网页版切歌后主列表「正在播放」与 `♪` 标注仍停留在首曲的问题，改为按当前歌曲 id 增量刷新主列表与队列标注，不重绘整页、不丢失滚动位置 |
 | 1.50 | 四档音质选择（含无损 FLAC）：设置页「播放与音效」新增音质下拉框（标准 128k MP3 / 较高 192k MP3 / 极高 320k MP3 / 无损 FLAC），选择后调用 `/car/quality?level=` 同步 PC Agent 与手机端；PC 缓存改为 `Music/NaviMusic/<quality>/歌曲名 - 作者.<mp3\|flac>`，手机本地保存同步分目录，trim 改为 `.trim/<quality>/<songId>.txt`，`higher` 回退旧根目录 MP3 与旧 trim 复用历史缓存；`/car/stream` 按扩展名返回 `audio/mpeg` 或 `audio/flac`，音频校验支持 `fLaC` 头；FLAC 由 PC Agent 纯 Python 写入 VORBIS_COMMENT（标题/艺术家/唱片集/歌词等）与 PICTURE 内嵌封面，手机端保留原始字节并用 `audio/flac` 写入 MediaStore；本地保存标记按音质区分，避免 MP3 三档同名误判已保存 |
@@ -76,7 +77,7 @@ NaviMusic 由两部分组成：手机端 APK 只保存访问 Token、播放状�
 
 | 文件 | 作用 |
 |---|---|
-| `NaviMusic-1.52.apk` | 手机端安装包（版本 1.52，亦发布在 GitHub Releases） |
+| `NaviMusic-1.53.apk` | 手机端安装包（版本 1.53，亦发布在 GitHub Releases） |
 | `app/` | Android 工程源码（Java、布局、矢量图标、Manifest） |
 | `web/` | 网页版客户端静态文件（`index.html`、`app.js`、`style.css`），浏览器直连 PC Agent `/car/*` |
 | `NaviMusic_agent.py` | PC 端常驻 Agent，监听 `*:30488`，提供 `/car/*`、30 天流量 GUI、不可播放列表与重检 |
@@ -117,7 +118,7 @@ GUI 包含近 30 天每日流量图（云端流量与 PC 缓存流量并列双�
 
 ### 4. 手机安装与设置
 
-从 GitHub Releases 下载 `NaviMusic-1.52.apk`（或使用本仓库同名文件）安装，包名 `com.navimusic`。首次安装若提示 `INSTALL_FAILED_USER_RESTRICTED`，在小米手机「设置 → 开发者选项 → USB 安装（通过 USB 安装应用）」开启并在弹窗点允许；其他品牌需允许「安装未知应用」。
+从 GitHub Releases 下载 `NaviMusic-1.53.apk`（或使用本仓库同名文件）安装，包名 `com.navimusic`。首次安装若提示 `INSTALL_FAILED_USER_RESTRICTED`，在小米手机「设置 → 开发者选项 → USB 安装（通过 USB 安装应用）」开启并在弹窗点允许；其他品牌需允许「安装未知应用」。
 
 打开 NaviMusic → 右上角齿轮进入设置：
 

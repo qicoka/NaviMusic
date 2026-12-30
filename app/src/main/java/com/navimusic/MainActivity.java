@@ -561,10 +561,10 @@ public class MainActivity extends android.app.Activity {
         mm.bottomMargin = dp(12);
         modeBtn.setLayoutParams(mm);
         setSquare(searchBtn, dp(compact ? 38 : 44));
-        setSquare(likeBtn, dp(compact ? 42 : 48));
-        setSquare(settingsBtn, dp(compact ? 46 : 56));
+        setSquare(likeBtn, dp(compact ? 38 : 44));
+        setSquare(settingsBtn, dp(compact ? 38 : 44));
         // 底部控制浮层高度约为 playWrap + 10dp，歌词区留出安全边距，避免任何尺寸下重叠
-        content.setPadding(dp(16), dp(10), dp(16), play + dp(26));
+        content.setPadding(dp(16), dp(6), dp(16), play + dp(26));
         applyLyricStyles(compact, landscape || narrow);
     }
 
