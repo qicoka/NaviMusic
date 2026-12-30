@@ -32,6 +32,7 @@ import urllib.request
 from datetime import datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from tkinter import font as tkfont
 from tkinter import messagebox, ttk
 
 try:
@@ -1850,18 +1851,26 @@ class AgentGUI:
         peak = max([max(v["cloud_total"], v["cache_down"]) for v in values] + [1])
         step = 10 ** max(0, len(str(int(peak))) - 1)
         ymax = ((int(peak) // step) + 1) * step
-        left, right, top, bottom = 56, 16, 30, 34
+        axis_font = ("Microsoft YaHei", 9)
+        labels = [fmt_size(ymax * i / 4) for i in range(5)]
+        try:
+            label_w = max(tkfont.Font(font=axis_font).measure(s) for s in labels)
+        except Exception:
+            label_w = 60
+        # 按最长刻度文字动态留左边距，避免「123.4 MB」这类标签被画布裁掉
+        left = max(56, label_w + 18)
+        right, top, bottom = 16, 36, 34
         plot_h = max(40, h - top - bottom)
         plot_w = max(60, w - left - right)
+        base = h - bottom
         for i in range(5):
-            y = bottom + plot_h - plot_h * i / 4
+            y = base - plot_h * i / 4
             c.create_line(left, y, w - right, y, fill="#243444")
-            c.create_text(left - 8, y, text=fmt_size(ymax * i / 4), anchor="e", fill="#8EA1B8", font=("Microsoft YaHei", 9))
+            c.create_text(left - 8, y, text=labels[i], anchor="e", fill="#8EA1B8", font=axis_font)
         slot = plot_w / MAX_DAYS
         bw = max(2, (slot - 4) / 2)
         for idx, (day, v) in enumerate(zip(days, values)):
             x = left + idx * slot + 2
-            base = bottom + plot_h
             cloud_h = plot_h * v["cloud_total"] / ymax
             cache_h = plot_h * v["cache_down"] / ymax
             if cloud_h > 0:
@@ -1869,12 +1878,14 @@ class AgentGUI:
             if cache_h > 0:
                 c.create_rectangle(x + bw + 1, base - cache_h, x + bw * 2 + 1, base, fill="#FFC24A", outline="")
             if idx % 5 == 0 or idx == MAX_DAYS - 1:
-                c.create_text(x + bw, bottom + 14, text=day[5:], anchor="n", fill="#8EA1B8", font=("Microsoft YaHei", 8))
-        c.create_text(left, 6, text=f"峰值 {fmt_size(ymax)} / 天", anchor="nw", fill="#B7C5D8", font=("Microsoft YaHei", 9))
-        c.create_rectangle(w - 246, 6, w - 234, 18, fill="#4F9EE8", outline="")
-        c.create_text(w - 230, 6, text="云端", anchor="nw", fill="#B7C5D8", font=("Microsoft YaHei", 9))
-        c.create_rectangle(w - 170, 6, w - 158, 18, fill="#FFC24A", outline="")
-        c.create_text(w - 154, 6, text="PC 缓存", anchor="nw", fill="#B7C5D8", font=("Microsoft YaHei", 9))
+                c.create_text(x + bw, base + 10, text=day[5:], anchor="n", fill="#8EA1B8", font=("Microsoft YaHei", 8))
+        c.create_text(left, 6, text=f"峰值 {fmt_size(ymax)} / 天", anchor="nw", fill="#B7C5D8", font=axis_font)
+        # 窗口较窄时隐藏图例，避免与左侧「峰值」文字叠在一起
+        if w - 246 > left + 130:
+            c.create_rectangle(w - 246, 6, w - 234, 18, fill="#4F9EE8", outline="")
+            c.create_text(w - 230, 6, text="云端", anchor="nw", fill="#B7C5D8", font=axis_font)
+            c.create_rectangle(w - 170, 6, w - 158, 18, fill="#FFC24A", outline="")
+            c.create_text(w - 154, 6, text="PC 缓存", anchor="nw", fill="#B7C5D8", font=axis_font)
 
     def import_desktop_login(self) -> None:
         if auto_import_desktop_cookie():
