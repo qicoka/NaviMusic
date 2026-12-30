@@ -49,11 +49,16 @@ public class Song {
         return artist + " - " + name;
     }
 
-    /** 新命名规则：歌曲名 - 作者.mp3，两端保持一致。 */
-    public String safeFileName() {
+    /** 新命名规则：歌曲名 - 作者（不含扩展名），两端保持一致。 */
+    public String safeBaseName() {
         String a = clean(artist, "未知歌手");
         String n = clean(name, "未知歌曲");
-        return n + " - " + a + ".mp3";
+        return n + " - " + a;
+    }
+
+    /** 默认 MP3 文件名，兼容历史调用。 */
+    public String safeFileName() {
+        return safeBaseName() + ".mp3";
     }
 
     private static String clean(String s, String fallback) {

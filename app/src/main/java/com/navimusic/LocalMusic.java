@@ -19,14 +19,25 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
-/** 手机端本地优先资源：已下载 MP3 索引 + 歌词/封面缓存。 */
+/** 手机端本地优先资源：按音质分目录的已下载音频索引 + 歌词/封面缓存。 */
 public final class LocalMusic {
     private static final String DIR = "Music/NaviMusic";
 
     private LocalMusic() {}
 
+    /** 当前音质在手机存储中的相对目录：Music/NaviMusic/<quality>。 */
+    public static String mediaStoreRelativePath(Context c) {
+        return DIR + "/" + Prefs.quality(c);
+    }
+
+    public static String audioMime(Context c) {
+        return ".flac".equals(Prefs.qualityExt(c)) ? "audio/flac" : "audio/mpeg";
+    }
+
     public static List<Song> load(Context c) {
         List<Song> out = new ArrayList<>();
+        String quality = Prefs.quality(c);
+        String ext = Prefs.qualityExt(c);
         if (Build.VERSION.SDK_INT >= 29) {
             try (Cursor cur = c.getContentResolver().query(
                     MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
@@ -41,8 +52,7 @@ public final class LocalMusic {
                     while (cur.moveToNext()) {
                         String name = cur.getString(1);
                         String rel = cur.getString(2);
-                        if (name == null || !name.toLowerCase().endsWith(".mp3")) continue;
-                        if (rel == null || !isOurDir(rel)) continue;
+                        if (rel == null || !isOurDir(rel, name, quality, ext)) continue;
                         long id = cur.getLong(0);
                         Uri uri = Uri.withAppendedPath(
                                 MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, String.valueOf(id));
@@ -55,13 +65,25 @@ public final class LocalMusic {
         }
         if (out.isEmpty()) {
             try {
-                File dir = new File(Environment.getExternalStoragePublicDirectory(
+                File root = new File(Environment.getExternalStoragePublicDirectory(
                         Environment.DIRECTORY_MUSIC), "NaviMusic");
-                File[] files = dir.listFiles();
+                File qDir = new File(root, quality);
+                File[] files = qDir.listFiles();
                 if (files != null) {
                     for (File f : files) {
-                        if (f.isFile() && f.getName().toLowerCase().endsWith(".mp3")) {
+                        if (f.isFile() && f.getName().toLowerCase().endsWith(ext)) {
                             out.add(fromFile(f.getName(), Uri.fromFile(f).toString()));
+                        }
+                    }
+                }
+                // higher 兼容旧根目录 MP3，避免升级后重复下载历史缓存
+                if ("higher".equals(quality)) {
+                    File[] legacy = root.listFiles();
+                    if (legacy != null) {
+                        for (File f : legacy) {
+                            if (f.isFile() && f.getName().toLowerCase().endsWith(".mp3")) {
+                                out.add(fromFile(f.getName(), Uri.fromFile(f).toString()));
+                            }
                         }
                     }
                 }
@@ -124,7 +146,7 @@ public final class LocalMusic {
 
     /** 头尾裁剪元数据（毫秒）：{startMs, endMs}，不存在返回 null。 */
     public static int[] readTrim(Context c, Song s) {
-        File f = new File(cacheDir(c, "trim"), key(s) + ".txt");
+        File f = new File(cacheDir(c, "trim"), key(s) + "_" + Prefs.quality(c) + ".txt");
         try {
             String[] p = new String(Files.readAllBytes(f.toPath()), StandardCharsets.UTF_8)
                     .trim().split(",");
@@ -140,7 +162,7 @@ public final class LocalMusic {
     public static void saveTrim(Context c, Song s, int startMs, int endMs) {
         if (startMs < 0 || endMs <= startMs) return;
         File dir = cacheDir(c, "trim");
-        File f = new File(dir, key(s) + ".txt");
+        File f = new File(dir, key(s) + "_" + Prefs.quality(c) + ".txt");
         try (FileOutputStream out = new FileOutputStream(f)) {
             out.write((startMs + "," + endMs).getBytes(StandardCharsets.UTF_8));
         } catch (Exception e) {
@@ -217,9 +239,17 @@ public final class LocalMusic {
         return safe.isEmpty() ? "unknown" : safe;
     }
 
-    private static boolean isOurDir(String rel) {
+    private static boolean isOurDir(String rel, String name, String quality, String ext) {
+        if (name == null) return false;
         String r = rel.replace('\\', '/');
-        return r.equals(DIR) || r.startsWith(DIR + "/");
+        String sub = DIR + "/" + quality;
+        if (r.equals(sub) || r.startsWith(sub + "/")) {
+            return name.toLowerCase().endsWith(ext);
+        }
+        // higher 回退旧根目录 MP3
+        return "higher".equals(quality)
+                && (r.equals(DIR) || r.startsWith(DIR + "/"))
+                && name.toLowerCase().endsWith(".mp3");
     }
 
     /** 解析「歌曲名 - 作者.mp3」，兼容无分隔符或旧格式文件名。 */

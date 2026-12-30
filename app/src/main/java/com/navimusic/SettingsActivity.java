@@ -29,6 +29,8 @@ public class SettingsActivity extends android.app.Activity {
     private SeekBar sleepSeek;
     private TextView sleepValueText;
     private Spinner eqSpinner;
+    private Spinner qualitySpinner;
+    private boolean qualityReady = false;
     private TextView statusText;
     private TextView versionText;
 
@@ -50,6 +52,7 @@ public class SettingsActivity extends android.app.Activity {
         sleepSeek = findViewById(R.id.sleepSeek);
         sleepValueText = findViewById(R.id.sleepValueText);
         eqSpinner = findViewById(R.id.eqSpinner);
+        qualitySpinner = findViewById(R.id.qualitySpinner);
         statusText = findViewById(R.id.statusText);
         versionText = findViewById(R.id.versionText);
         versionText.setText(appVersion());
@@ -105,6 +108,17 @@ public class SettingsActivity extends android.app.Activity {
             statusText.setText("设置已自动保存");
         });
 
+        qualitySpinner.setAdapter(new ArrayAdapter<>(this,
+                android.R.layout.simple_spinner_dropdown_item, Prefs.QUALITY_LABELS));
+        qualitySpinner.setSelection(Prefs.qualityIndex(this));
+        qualitySpinner.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener() {
+            @Override public void onItemSelected(android.widget.AdapterView<?> parent, android.view.View view, int pos, long id) {
+                if (qualityReady) applyQuality(pos);
+            }
+            @Override public void onNothingSelected(android.widget.AdapterView<?> parent) {}
+        });
+        qualityReady = true;
+
         ArrayAdapter<String> eqAdapter = new ArrayAdapter<>(this,
                 android.R.layout.simple_spinner_dropdown_item, EqPresets.NAMES);
         eqSpinner.setAdapter(eqAdapter);
@@ -158,6 +172,7 @@ public class SettingsActivity extends android.app.Activity {
                 try {
                     JSONObject o = Api.getJson(this, "car/status", null);
                     String msg = "已连通 · 上游端口 " + o.optInt("upstream_port")
+                            + " · 音质 " + o.optString("quality", Prefs.quality(this))
                             + " · " + (o.optBoolean("logged_in") ? "桌面端已登录" : "未登录（需扫码）");
                     runOnUiThread(() -> statusText.setText(msg));
                 } catch (Exception e) {
@@ -169,6 +184,39 @@ public class SettingsActivity extends android.app.Activity {
         findViewById(R.id.categoryBtn).setOnClickListener(v -> {
             save();
             startActivity(new Intent(this, CategoryActivity.class));
+        });
+    }
+
+    /** 同步切换 PC Agent 与手机端的音质档位，成功后按新目录重新索引本地歌曲。 */
+    private void applyQuality(int pos) {
+        if (pos < 0 || pos >= Prefs.QUALITY_LEVELS.length) return;
+        final String level = Prefs.QUALITY_LEVELS[pos];
+        if (level.equals(Prefs.quality(this))) return;
+        save();
+        statusText.setText("正在切换音质...");
+        Executors.newSingleThreadExecutor().execute(() -> {
+            try {
+                JSONObject o = Api.getJson(SettingsActivity.this, "car/quality",
+                        java.util.Collections.singletonMap("level", level));
+                runOnUiThread(() -> {
+                    if (o.optInt("code") == 200) {
+                        Prefs.quality(SettingsActivity.this, level);
+                        startService(new Intent(SettingsActivity.this, PlaybackService.class)
+                                .setAction("quality_changed"));
+                        statusText.setText("已切换为 "
+                                + o.optString("label", Prefs.QUALITY_LABELS[pos])
+                                + "，PC 与手机按此音质分目录缓存");
+                    } else {
+                        qualitySpinner.setSelection(Prefs.qualityIndex(SettingsActivity.this), true);
+                        statusText.setText("切换失败: " + o.optString("msg", "未知错误"));
+                    }
+                });
+            } catch (Exception e) {
+                runOnUiThread(() -> {
+                    qualitySpinner.setSelection(Prefs.qualityIndex(SettingsActivity.this), true);
+                    statusText.setText("切换失败: " + e.getMessage());
+                });
+            }
         });
     }
 

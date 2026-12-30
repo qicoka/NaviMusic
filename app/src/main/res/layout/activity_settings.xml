@@ -203,6 +203,47 @@
             <TextView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
+                android:text="音质（PC 与手机同步）"
+                android:textColor="@color/text_dim"
+                android:textSize="14sp" />
+
+            <FrameLayout
+                android:layout_width="match_parent"
+                android:layout_height="48dp"
+                android:layout_marginTop="6dp">
+
+                <Spinner
+                    android:id="@+id/qualitySpinner"
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:background="@drawable/bg_chip"
+                    android:popupBackground="#16212E" />
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="match_parent"
+                    android:layout_gravity="center_vertical|end"
+                    android:gravity="center"
+                    android:paddingLeft="12dp"
+                    android:paddingRight="20dp"
+                    android:clickable="false"
+                    android:text="▾"
+                    android:textColor="@color/text_dim"
+                    android:textSize="20sp" />
+            </FrameLayout>
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:text="前 3 档为 MP3，无损为 FLAC（约 40MB/首）；两端按音质分目录缓存，切换后对新播放歌曲生效"
+                android:textColor="#6F8199"
+                android:textSize="12sp" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="14dp"
                 android:text="音效均衡器（EQ）"
                 android:textColor="@color/text_dim"
                 android:textSize="14sp" />

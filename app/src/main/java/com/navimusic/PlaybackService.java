@@ -379,6 +379,11 @@ public class PlaybackService extends Service {
                 lastBtTitle = "";
                 updateBtLyricTitle();
             }
+            if ("quality_changed".equals(intent.getAction())) {
+                cancelGapless();
+                io.execute(this::loadLocalSongs);
+                notifySongChanged(current());
+            }
         }
         return START_STICKY;
     }
@@ -622,7 +627,7 @@ public class PlaybackService extends Service {
         for (int i = 0; i < queue.size(); i++) {
             Song s = queue.get(i);
             if (s == null) continue;
-            if (s.id.startsWith("local:") || map.containsKey(s.safeFileName())) return i;
+            if (s.id.startsWith("local:") || map.containsKey(localFileName(s))) return i;
         }
         return -1;
     }
@@ -959,7 +964,7 @@ public class PlaybackService extends Service {
         pendingSeek = Math.max(0, seekMs);
         Song selected = queue.get(index);
         if (!selected.isLocal()) {
-            String localUri = localFileMap.get(selected.safeFileName());
+            String localUri = localFileMap.get(localFileName(selected));
             if (localUri != null) {
                 selected = new Song(selected.id, selected.name, selected.artist, localUri);
                 queue.set(index, selected);
@@ -1414,7 +1419,7 @@ public class PlaybackService extends Service {
 
     private Song withLocalUri(Song s) {
         if (s == null || s.isLocal()) return s;
-        String localUri = localFileMap.get(s.safeFileName());
+        String localUri = localFileMap.get(localFileName(s));
         return localUri == null ? s : new Song(s.id, s.name, s.artist, localUri);
     }
 
@@ -1605,7 +1610,7 @@ public class PlaybackService extends Service {
 
     private void initLocalSavePercent(Song s) {
         localSavePercent = (s != null && (s.isLocal() || s.id.startsWith("local:")
-                || Prefs.hasLocal(this, s.safeFileName()))) ? 100 : 0;
+                || Prefs.hasLocal(this, localFileName(s)))) ? 100 : 0;
     }
 
     /** 只上报当前歌曲的保存进度，避免邻曲预下载覆盖首页下载色块。 */
@@ -1628,7 +1633,7 @@ public class PlaybackService extends Service {
     /** 保存单首歌的 MP3、ID3 标签、歌词与封面；并发预下载时按文件名去重。 */
     private void saveSongLocal(Song s) {
         if (s == null || s.id.isEmpty()) return;
-        final String name = s.safeFileName();
+        final String name = localFileName(s);
         if (!savingLocalKeys.add(name)) return;
         try {
             final boolean hasMp3 = s.id.startsWith("local:")
@@ -1659,17 +1664,21 @@ public class PlaybackService extends Service {
                             }
                         }
                     }
-                    byte[] mp3 = out.toByteArray();
-                    if (mp3.length < 1024) return;
-                    // 先落盘歌词与封面，再一并写进 MP3 的 ID3 标签
+                    byte[] audioBytes = out.toByteArray();
+                    if (audioBytes.length < 1024) return;
+                    // 先落盘歌词与封面；MP3 由手机端补 ID3，FLAC 保留 PC Agent 写入的 VORBIS_COMMENT/PICTURE
                     saveLocalExtras(s, !hasLyrics, !hasCover);
-                    String album = "";
-                    String albumHeader = resp.header("X-NaviMusic-Album");
-                    if (albumHeader != null && !albumHeader.isEmpty()) {
-                        try { album = URLDecoder.decode(albumHeader, "UTF-8"); } catch (Exception ignored) {}
+                    final boolean flac = ".flac".equals(Prefs.qualityExt(this));
+                    byte[] tagged = audioBytes;
+                    if (!flac) {
+                        String album = "";
+                        String albumHeader = resp.header("X-NaviMusic-Album");
+                        if (albumHeader != null && !albumHeader.isEmpty()) {
+                            try { album = URLDecoder.decode(albumHeader, "UTF-8"); } catch (Exception ignored) {}
+                        }
+                        tagged = Mp3Tagger.tag(audioBytes, s.name, s.artist, album,
+                                LocalMusic.readLyrics(this, s), LocalMusic.readCover(this, s));
                     }
-                    byte[] tagged = Mp3Tagger.tag(mp3, s.name, s.artist, album,
-                            LocalMusic.readLyrics(this, s), LocalMusic.readCover(this, s));
                     if (Build.VERSION.SDK_INT >= 29) {
                         saveMediaStore(name, tagged);
                     } else {
@@ -1727,8 +1736,8 @@ public class PlaybackService extends Service {
     private void saveMediaStore(String name, byte[] data) throws Exception {
         ContentValues cv = new ContentValues();
         cv.put(MediaStore.Audio.Media.DISPLAY_NAME, name);
-        cv.put(MediaStore.Audio.Media.RELATIVE_PATH, "Music/NaviMusic/");
-        cv.put(MediaStore.Audio.Media.MIME_TYPE, "audio/mpeg");
+        cv.put(MediaStore.Audio.Media.RELATIVE_PATH, LocalMusic.mediaStoreRelativePath(this) + "/");
+        cv.put(MediaStore.Audio.Media.MIME_TYPE, LocalMusic.audioMime(this));
         cv.put(MediaStore.Audio.Media.IS_PENDING, 1);
         Uri uri = getContentResolver().insert(MediaStore.Audio.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY), cv);
         if (uri == null) throw new IllegalStateException("MediaStore insert 返回 null");
@@ -1745,7 +1754,7 @@ public class PlaybackService extends Service {
 
     private void savePublicFile(String name, byte[] data) throws Exception {
         File dir = new File(android.os.Environment.getExternalStoragePublicDirectory(
-                android.os.Environment.DIRECTORY_MUSIC), "NaviMusic");
+                android.os.Environment.DIRECTORY_MUSIC), LocalMusic.mediaStoreRelativePath(this));
         if (!dir.exists() && !dir.mkdirs()) throw new IllegalStateException("无法创建目录");
         File target = new File(dir, name);
         if (target.exists()) return;
@@ -1758,7 +1767,7 @@ public class PlaybackService extends Service {
             throw new IllegalStateException("写入或重命名失败");
         }
         MediaScannerConnection.scanFile(this, new String[]{target.getAbsolutePath()},
-                new String[]{"audio/mpeg"}, null);
+                new String[]{LocalMusic.audioMime(this)}, null);
     }
 
     private boolean isWifi() {
@@ -2032,6 +2041,11 @@ public class PlaybackService extends Service {
                         .setMediaSession(session.getSessionToken())
                         .setShowActionsInCompactView(0, 1, 2))
                 .build();
+    }
+
+    /** 当前音质下手机本地文件名：歌曲名 - 作者.mp3 / .flac。 */
+    private String localFileName(Song s) {
+        return s.safeBaseName() + Prefs.qualityExt(this);
     }
 
     private String streamUrl(Song s) {

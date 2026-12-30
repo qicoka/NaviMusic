@@ -22,6 +22,11 @@ public final class Prefs {
     private static final String KEY_SLEEP_MINUTES = "sleep_minutes";
     private static final String KEY_SLEEP_DEADLINE = "sleep_deadline";
     public static final String DEFAULT_EQ = "手机外放 · 清晰（推荐）";
+    public static final String DEFAULT_QUALITY = "higher";
+    public static final String[] QUALITY_LEVELS = {"standard", "higher", "exhigh", "lossless"};
+    public static final String[] QUALITY_LABELS = {
+            "标准 128k MP3", "较高 192k MP3", "极高 320k MP3", "无损 FLAC"
+    };
     public static final int MODE_ORDER = 0;
     public static final int MODE_SINGLE = 1;
     public static final int MODE_SHUFFLE = 2;
@@ -101,12 +106,53 @@ public final class Prefs {
         sp(c).edit().putBoolean("clock_24", v).apply();
     }
 
+    /** 音质档位：standard/higher/exhigh 为 MP3，lossless 为 FLAC；两端按此分目录缓存。 */
+    public static String quality(Context c) {
+        String v = sp(c).getString("quality", DEFAULT_QUALITY);
+        if (v == null) return DEFAULT_QUALITY;
+        v = v.trim().toLowerCase();
+        for (String q : QUALITY_LEVELS) {
+            if (q.equals(v)) return q;
+        }
+        return DEFAULT_QUALITY;
+    }
+
+    public static void quality(Context c, String v) {
+        String q = v == null ? "" : v.trim().toLowerCase();
+        for (String item : QUALITY_LEVELS) {
+            if (item.equals(q)) {
+                sp(c).edit().putString("quality", q).apply();
+                return;
+            }
+        }
+    }
+
+    public static String qualityExt(Context c) {
+        return "lossless".equals(quality(c)) ? ".flac" : ".mp3";
+    }
+
+    public static int qualityIndex(Context c) {
+        String q = quality(c);
+        for (int i = 0; i < QUALITY_LEVELS.length; i++) {
+            if (QUALITY_LEVELS[i].equals(q)) return i;
+        }
+        return 1;
+    }
+
+    /** 本地保存标记按音质区分：MP3 三档文件名相同，不能共用同一个标记。 */
+    private static String localKey(Context c, String key) {
+        return quality(c) + "_" + safeKey(key);
+    }
+
     public static boolean hasLocal(Context c, String key) {
-        return sp(c).getBoolean("local_" + safeKey(key), false);
+        if (sp(c).getBoolean("local_" + localKey(c, key), false)) return true;
+        // higher 兼容历史版本的保存标记
+        return "higher".equals(quality(c))
+                && sp(c).getBoolean("local_" + safeKey(key), false);
     }
 
     public static void markLocal(Context c, String key) {
-        sp(c).edit().putBoolean("local_" + safeKey(key), true).apply();
+        sp(c).edit().putBoolean("local_" + localKey(c, key), true).apply();
     }
 
     public static String localSongId(Context c, String key) {

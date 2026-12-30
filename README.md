@@ -1,15 +1,16 @@
-# NaviMusic 1.49
+# NaviMusic 1.50
 
 车载极简音乐播放器，面向 Android 7.0（minSdk 24）及以上，配合手机支架与地图分屏使用。应用显示名与包名统一为 `NaviMusic` / `com.navimusic`，本地 PC 服务、缓存目录与数据库均以 `NaviMusic` 命名。
 
-NaviMusic 由两部分组成：手机端 APK 只保存访问 Token、播放状态、EQ 与播放模式，不接触网易云 `MUSIC_U` Cookie；常开电脑上运行 `NaviMusic_agent.py`，监听 `0.0.0.0:30488`，自动读取已登录的 [AlgerMusicPlayer](https://github.com/algerkong/AlgerMusicPlayer) 桌面端登录态，向 APK 提供 `/car/*` 接口，并把完整 MP3 缓存到本地 `Music/NaviMusic/`。手机固定访问 `http://你的域名:30488/`，经路由器端口转发落到电脑 Agent。
+NaviMusic 由两部分组成：手机端 APK 只保存访问 Token、播放状态、EQ 与播放模式，不接触网易云 `MUSIC_U` Cookie；常开电脑上运行 `NaviMusic_agent.py`，监听 `0.0.0.0:30488`，自动读取已登录的 [AlgerMusicPlayer](https://github.com/algerkong/AlgerMusicPlayer) 桌面端登录态，向 APK 提供 `/car/*` 接口，并按音质把完整音频缓存到本地 `Music/NaviMusic/<quality>/`（`higher` 兼容旧根目录 MP3）。手机固定访问 `http://你的域名:30488/`，经路由器端口转发落到电脑 Agent。
 
 ## 版本与提交规则
 
-当前版本 `1.49`（`versionCode 50`）。此后每次代码修改，`versionName` 递增 `0.01`（如 `1.50`、`1.51`），`versionCode` 加 1，更新 APK 文件名 `NaviMusic-<版本>.apk`，然后提交并推送 GitHub，并在 Releases 发布对应 APK 附件，提交信息写明变更点。README 的版本记录同步更新。
+当前版本 `1.50`（`versionCode 51`）。此后每次代码修改，`versionName` 递增 `0.01`（如 `1.51`、`1.52`），`versionCode` 加 1，更新 APK 文件名 `NaviMusic-<版本>.apk`，然后提交并推送 GitHub，并在 Releases 发布对应 APK 附件，提交信息写明变更点。README 的版本记录同步更新。
 
 | 版本 | 说明 |
 |---|---|
+| 1.50 | 四档音质选择（含无损 FLAC）：设置页「播放与音效」新增音质下拉框（标准 128k MP3 / 较高 192k MP3 / 极高 320k MP3 / 无损 FLAC），选择后调用 `/car/quality?level=` 同步 PC Agent 与手机端；PC 缓存改为 `Music/NaviMusic/<quality>/歌曲名 - 作者.<mp3\|flac>`，手机本地保存同步分目录，trim 改为 `.trim/<quality>/<songId>.txt`，`higher` 回退旧根目录 MP3 与旧 trim 复用历史缓存；`/car/stream` 按扩展名返回 `audio/mpeg` 或 `audio/flac`，音频校验支持 `fLaC` 头；FLAC 由 PC Agent 纯 Python 写入 VORBIS_COMMENT（标题/艺术家/唱片集/歌词等）与 PICTURE 内嵌封面，手机端保留原始字节并用 `audio/flac` 写入 MediaStore；本地保存标记按音质区分，避免 MP3 三档同名误判已保存 |
 | 1.49 | 修复 1.48 后遗症：部分机型（MIUI）不向 Manifest 静态接收器投递蓝牙广播，导致蓝牙连上无法自动续播；恢复服务内动态注册监听（A2DP 连接状态、ACL 连接/断开、蓝牙开关），与静态冷启动接收器并存，并对连接/断开做幂等处理；静态接收器放宽缺少 `PROFILE` extra 时的竞态判断 |
 | 1.48 | 蓝牙连接/断开控制加固：改用 Manifest 静态接收器监听 A2DP 连接状态、ACL 连接/断开与蓝牙开关，进程在后台被清理后仍能收到事件；蓝牙连上且 App 处于后台时立即起播（去掉 800ms 固定延迟，通话中跳过，队列为空时恢复持久化队列与进度），App 在前台时不自动播；蓝牙断开立即暂停并保留当前进度供下次连上续播 |
 | 1.47 | 播放页歌手名支持点击：点击后打开搜索浮层并自动填入当前歌手名、直接发起 `/car/search` 搜索该歌手，不弹软键盘，空歌手或「未知歌手」不触发；歌名与其他控件行为不变 |
@@ -73,7 +74,7 @@ NaviMusic 由两部分组成：手机端 APK 只保存访问 Token、播放状�
 
 | 文件 | 作用 |
 |---|---|
-| `NaviMusic-1.49.apk` | 手机端安装包（版本 1.49，亦发布在 GitHub Releases） |
+| `NaviMusic-1.50.apk` | 手机端安装包（版本 1.50，亦发布在 GitHub Releases） |
 | `app/` | Android 工程源码（Java、布局、矢量图标、Manifest） |
 | `web/` | 网页版客户端静态文件（`index.html`、`app.js`、`style.css`），浏览器直连 PC Agent `/car/*` |
 | `NaviMusic_agent.py` | PC 端常驻 Agent，监听 `*:30488`，提供 `/car/*`、30 天流量 GUI、不可播放列表与重检 |
@@ -106,7 +107,7 @@ pythonw NaviMusic_agent.py
 
 默认不弹出命令行窗口，只显示「NaviMusic PC Agent · 监听 *:30488」GUI；如需查看实时请求日志，改用 `python NaviMusic_agent.py --console`。首次启动会自动从 `%APPDATA%\AlgerMusicPlayer\Local Storage\leveldb` 读取 `MUSIC_U` 与 `__csrf`；若未登录，可在 GUI 点「读取桌面登录」或「二维码登录」。Token 位于本机 `NaviMusic_config.json` 的 `token` 字段，只填到 APK，不要把 Cookie 填进 APK，也不要把真实 Token 写进公开文档或提交到仓库。
 
-GUI 包含近 30 天每日流量图（云端流量与 PC 缓存流量并列双柱）、每日明细分列显示云端下行/上行/合计与 PC 缓存、近 30 天云端与缓存分别合计、云端上行累计、上游端口/音质设置，以及「不可播放列表」Treeview、重检不可播放列表、清空列表按钮。点击「重检不可播放列表」会逐首重新探测并缓存，恢复后自动从黑名单移出。
+GUI 包含近 30 天每日流量图（云端流量与 PC 缓存流量并列双柱）、每日明细分列显示云端下行/上行/合计与 PC 缓存、近 30 天云端与缓存分别合计、云端上行累计、上游端口与中文音质下拉设置（标准/较高/极高/无损，与 APK 设置页通过 `/car/quality` 双向同步），以及「不可播放列表」Treeview、重检不可播放列表、清空列表按钮。点击「重检不可播放列表」会逐首重新探测并缓存，恢复后自动从黑名单移出。点击「打开缓存目录」会进入当前音质对应的子目录。
 
 ### 3. 网络与端口转发
 
@@ -114,13 +115,14 @@ GUI 包含近 30 天每日流量图（云端流量与 PC 缓存流量并列双�
 
 ### 4. 手机安装与设置
 
-从 GitHub Releases 下载 `NaviMusic-1.49.apk`（或使用本仓库同名文件）安装，包名 `com.navimusic`。首次安装若提示 `INSTALL_FAILED_USER_RESTRICTED`，在小米手机「设置 → 开发者选项 → USB 安装（通过 USB 安装应用）」开启并在弹窗点允许；其他品牌需允许「安装未知应用」。
+从 GitHub Releases 下载 `NaviMusic-1.50.apk`（或使用本仓库同名文件）安装，包名 `com.navimusic`。首次安装若提示 `INSTALL_FAILED_USER_RESTRICTED`，在小米手机「设置 → 开发者选项 → USB 安装（通过 USB 安装应用）」开启并在弹窗点允许；其他品牌需允许「安装未知应用」。
 
 打开 NaviMusic → 右上角齿轮进入设置：
 
 - 远端 API 地址：`http://你的域名:30488/`（局域网调试可用 `http://<电脑IP>:30488/`）
 - 访问密钥 X-Player-Token：`<你的 X-Player-Token>`（与 `NaviMusic_config.json` 一致）
-- 点「测试连接」，显示「已连通 · 上游端口 30489 · 桌面端已登录」即为成功
+- 点「测试连接」，显示「已连通 · 上游端口 30489 · 音质 higher · 桌面端已登录」即为成功
+- 音质：标准 128k MP3 / 较高 192k MP3（默认）/ 极高 320k MP3 / 无损 FLAC，切换后同步 PC Agent 与手机端；两端按 `<quality>` 分目录缓存，无损单曲约 30–95MB，切换后对新播放歌曲生效，正在播放的歌曲不中断
 - EQ：9 组预设（默认「手机外放 · 清晰（推荐）」，另有车载路噪补偿、人声清晰、流行、摇滚、电子、柔和夜间、关闭），按设备实际 Equalizer 频段自动映射
 - 「定时停止播放」：开关 + 1–180 分钟滑动条，开启后按绝对时间倒计时，到时自动暂停并提示「定时停止：已暂停播放」；重启 App 后定时仍有效
 - 「无缝播放（跳过头尾空白并预载下一首）」：开启后首次播放本地 MP3 时扫描头尾静音并缓存到 `files/trim`，切歌提前预载下一首；关闭即恢复原播放方式

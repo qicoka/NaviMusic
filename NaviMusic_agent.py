@@ -57,6 +57,39 @@ UPSTREAM_PROBE_PORTS = tuple(range(30489, 30499))
 UPSTREAM_TIMEOUT = 12
 DOWNLOAD_TIMEOUT = 60
 
+# 音质档位：PC 与手机均按 <quality> 子目录分缓存，higher 兼容旧根目录 MP3
+QUALITY_LEVELS = {
+    "standard": ("mp3", "audio/mpeg", "标准 128k MP3"),
+    "higher": ("mp3", "audio/mpeg", "较高 192k MP3"),
+    "exhigh": ("mp3", "audio/mpeg", "极高 320k MP3"),
+    "lossless": ("flac", "audio/flac", "无损 FLAC"),
+}
+
+
+def current_quality() -> str:
+    q = str(STORE.config.get("quality") or "higher").lower()
+    return q if q in QUALITY_LEVELS else "higher"
+
+
+def quality_ext(quality: str | None = None) -> str:
+    q = current_quality() if quality is None else quality
+    return QUALITY_LEVELS.get(q, QUALITY_LEVELS["higher"])[0]
+
+
+def quality_mime(path: Path) -> str:
+    return "audio/flac" if path.suffix.lower() == ".flac" else "audio/mpeg"
+
+
+def _quality_label(level: str) -> str:
+    return QUALITY_LEVELS.get(level, QUALITY_LEVELS["higher"])[2]
+
+
+def _quality_from_label(label: str) -> str:
+    for key, val in QUALITY_LEVELS.items():
+        if val[2] == label:
+            return key
+    return current_quality()
+
 
 def default_config() -> dict:
     return {
@@ -394,7 +427,7 @@ def sanitize_filename(text: str) -> str:
     return text[:80] or "未知"
 
 
-def song_filename(meta: dict) -> str:
+def song_filename(meta: dict, quality: str | None = None) -> str:
     artist = "未知歌手"
     name = "未知歌曲"
     ar = meta.get("ar") or meta.get("artists") or []
@@ -403,13 +436,39 @@ def song_filename(meta: dict) -> str:
     elif isinstance(ar, str):
         artist = ar
     name = meta.get("name") or meta.get("title") or name
-    return f"{sanitize_filename(name)} - {sanitize_filename(artist)}.mp3"
+    return f"{sanitize_filename(name)} - {sanitize_filename(artist)}.{quality_ext(quality)}"
+
+
+def song_cache_target(meta: dict, quality: str | None = None) -> Path:
+    """当前音质下应写入的缓存路径：<cache_dir>/<quality>/歌曲名 - 作者.<ext>。"""
+    q = current_quality() if quality is None else quality
+    return Path(STORE.config["cache_dir"]) / q / song_filename(meta, q)
+
+
+def song_cache_path(song_id: str, quality: str | None = None) -> Path:
+    """读取路径：优先当前音质子目录，higher 回退旧根目录 MP3 复用历史缓存。"""
+    q = current_quality() if quality is None else quality
+    meta = get_song_meta(song_id)
+    target = song_cache_target(meta, q)
+    if target.exists() and target.stat().st_size > 1024:
+        return target
+    if q == "higher":
+        legacy = Path(STORE.config["cache_dir"]) / song_filename(meta, "higher")
+        if legacy.exists() and legacy.stat().st_size > 1024:
+            return legacy
+    return target
 
 
 def is_mp3_bytes(data: bytes) -> bool:
     return data.startswith(b"ID3") or (
         len(data) >= 2 and data[0] == 0xFF and (data[1] & 0xE0) == 0xE0
     )
+
+
+def is_audio_bytes(data: bytes, ext: str) -> bool:
+    if ext.lower() == "flac":
+        return data.startswith(b"fLaC")
+    return is_mp3_bytes(data)
 
 
 def get_song_meta(song_id: str) -> dict:
@@ -628,12 +687,13 @@ def page_slice(items: list, page: int, size: int) -> dict:
 
 
 def ensure_local_mp3(song_id: str, filename: str, url: str, expected_size: int = 0) -> Path:
-    cache_dir = Path(STORE.config["cache_dir"])
+    cache_dir = Path(STORE.config["cache_dir"]) / current_quality()
     cache_dir.mkdir(parents=True, exist_ok=True)
     target = cache_dir / filename
     if target.exists() and target.stat().st_size > 1024:
         return target
     part = cache_dir / (filename + ".part")
+    ext = Path(filename).suffix.lstrip(".").lower()
     req = urllib.request.Request(url, headers={"User-Agent": "AlgerCarAgent/1.0"})
     try:
         with urllib.request.urlopen(req, timeout=DOWNLOAD_TIMEOUT) as resp, part.open("wb") as out:
@@ -646,10 +706,10 @@ def ensure_local_mp3(song_id: str, filename: str, url: str, expected_size: int =
                 total += len(chunk)
         if total < 1024 or (expected_size and abs(total - expected_size) > max(4096, expected_size * 0.02)):
             raise ValueError(f"文件大小异常: {total} / {expected_size}")
-        if not is_mp3_bytes(part.read_bytes()[:8192]):
-            raise ValueError("返回内容不是 MP3 帧")
+        if not is_audio_bytes(part.read_bytes()[:8192], ext):
+            raise ValueError(f"返回内容不是 {ext.upper()} 音频帧")
         STORE.record_cloud(len(url) + 120, total)
-        enrich_mp3_tags(part, song_id, get_song_meta(song_id))
+        enrich_audio_tags(part, song_id, get_song_meta(song_id), ext)
         os.replace(part, target)
         return target
     except Exception:
@@ -718,8 +778,16 @@ def _rms_hit_ms(pcm: bytes, first_hit: bool, origin_ms: float) -> int | None:
     return hit
 
 
-def trim_file_path(song_id: str) -> Path:
-    return Path(STORE.config["cache_dir"]) / ".trim" / f"{str(song_id)}.txt"
+def trim_file_path(song_id: str, quality: str | None = None, fallback_legacy: bool = True) -> Path:
+    """trim 元数据按音质分目录；读取时 higher 回退旧 .trim/<id>.txt。"""
+    q = current_quality() if quality is None else quality
+    base = Path(STORE.config["cache_dir"]) / ".trim"
+    target = base / q / f"{str(song_id)}.txt"
+    if fallback_legacy and q == "higher" and not target.exists():
+        legacy = base / f"{str(song_id)}.txt"
+        if legacy.exists():
+            return legacy
+    return target
 
 
 def read_trim(song_id: str, target: Path | None = None) -> tuple[int, int] | None:
@@ -759,7 +827,7 @@ def compute_and_save_trim(song_id: str, target: Path) -> tuple[int, int] | None:
     if end - start < dur_ms * 0.5:
         return None
     try:
-        f = trim_file_path(song_id)
+        f = trim_file_path(song_id, fallback_legacy=False)
         f.parent.mkdir(parents=True, exist_ok=True)
         f.write_text(f"{start},{end},{int(target.stat().st_mtime)}", encoding="utf-8")
     except OSError:
@@ -769,8 +837,7 @@ def compute_and_save_trim(song_id: str, target: Path) -> tuple[int, int] | None:
 
 def ensure_trim(song_id: str, target: Path | None = None) -> tuple[int, int] | None:
     if target is None:
-        meta = get_song_meta(song_id)
-        target = Path(STORE.config["cache_dir"]) / song_filename(meta)
+        target = song_cache_path(song_id)
     cached = read_trim(song_id, target)
     if cached:
         return cached
@@ -804,11 +871,9 @@ def backfill_missing_trims() -> None:
     time.sleep(5)
     with STORE.cache_lock:
         entries = list(STORE.cache.get("meta", {}).items())
-    cache_dir = Path(STORE.config["cache_dir"])
     for sid, entry in entries:
         try:
-            meta = entry.get("data", {}) if isinstance(entry, dict) else {}
-            target = cache_dir / song_filename(meta)
+            target = song_cache_path(str(sid))
             if not target.exists() or target.stat().st_size <= 1024:
                 continue
             if read_trim(str(sid), target):
@@ -821,25 +886,24 @@ def backfill_missing_trims() -> None:
 
 
 def download_cached_mp3(song_id: str) -> tuple[Path | None, str]:
-    """确保歌曲 MP3 已下载到 PC 缓存；返回 (文件, 错误原因)。"""
+    """确保歌曲按当前音质已缓存到 PC；返回 (文件, 错误原因)。"""
     meta = get_song_meta(song_id)
-    filename = song_filename(meta)
-    target = Path(STORE.config["cache_dir"]) / filename
+    target = song_cache_path(song_id)
     if target.exists() and target.stat().st_size > 1024:
         return target, ""
+    filename = song_filename(meta)
     urldata = upstream_json(
         "/song/url/v1",
-        {"id": song_id, "level": STORE.config["quality"], "crypto": "weapi"},
+        {"id": song_id, "level": current_quality(), "crypto": "weapi"},
     )
     entry = (urldata.get("data") or [{}])[0]
     url, ftype, trial = entry.get("url"), entry.get("type"), entry.get("freeTrialInfo")
-    if not url or ftype != "mp3" or trial:
-        return None, "无完整 MP3 音源（需登录/VIP、非 MP3 或试听）"
+    if not url or ftype not in ("mp3", "flac") or trial:
+        return None, "无完整音源（需登录/VIP、格式不支持或试听）"
     try:
-        ensure_local_mp3(song_id, filename, url, _int(entry.get("size"), 0))
+        return ensure_local_mp3(song_id, filename, url, _int(entry.get("size"), 0)), ""
     except Exception as exc:
         return None, f"电脑端缓存失败: {exc}"
-    return target, ""
 
 
 def _id3_frame(frame_id: str, body: bytes) -> bytes:
@@ -858,48 +922,65 @@ def _strip_id3v2(data: bytes) -> bytes:
     return data
 
 
+def _tag_fields(meta: dict) -> dict:
+    ar = meta.get("ar") or meta.get("artists") or []
+    artists = [a.get("name", "") for a in ar if isinstance(a, dict) and a.get("name")]
+    artist = " / ".join(artists) or str(meta.get("artist") or "未知歌手")
+    album = meta.get("al") or meta.get("album") or {}
+    album_artists = [
+        a.get("name", "") for a in (album.get("ar") or [])
+        if isinstance(a, dict) and a.get("name")
+    ]
+    published = _int(meta.get("publishTime"))
+    genres = meta.get("tag") or []
+    return {
+        "title": str(meta.get("name") or meta.get("title") or "未知歌曲"),
+        "artist": artist,
+        "album": str(album.get("name") or ""),
+        "album_artist": " / ".join(album_artists),
+        "track": str(meta.get("no")) if meta.get("no") else "",
+        "year": datetime.fromtimestamp(published / 1000).strftime("%Y") if published > 0 else "",
+        "genre": " / ".join(str(g) for g in genres[:5]) if isinstance(genres, list) and genres else "",
+        "copyright": str(meta.get("copyright") or ""),
+        "composer": str(meta.get("composers") or ""),
+    }
+
+
+def _fetch_lyric_text(song_id: str) -> str:
+    try:
+        lyric_data = upstream_json("/lyric/new", {"id": str(song_id)})
+        lrc = ((lyric_data.get("lrc") or {}).get("lyric")) or ""
+        yrc = ((lyric_data.get("yrc") or {}).get("lyric")) or ""
+        return lrc.strip() or yrc.strip()
+    except Exception as exc:
+        print(f"[tag] 歌词获取失败 {song_id}: {exc}")
+        return ""
+
+
 def enrich_mp3_tags(path: Path, song_id: str, meta: dict) -> None:
     """补全 MP3 的 ID3v2.3 标签：标题、艺术家、唱片集、曲目/年份，以及内嵌歌词与封面。"""
     try:
         raw = path.read_bytes()
         audio = _strip_id3v2(raw)
-        name = str(meta.get("name") or "未知歌曲")
-        ar = meta.get("ar") or meta.get("artists") or []
-        artists = [a.get("name", "") for a in ar if isinstance(a, dict) and a.get("name")]
-        artist = " / ".join(artists) or str(meta.get("artist") or "未知歌手")
-        album = meta.get("al") or meta.get("album") or {}
-        album_name = str(album.get("name") or "")
-        album_artists = [
-            a.get("name", "") for a in (album.get("ar") or [])
-            if isinstance(a, dict) and a.get("name")
-        ]
+        f = _tag_fields(meta)
         frames = bytearray()
-        frames += _id3_text("TIT2", name)
-        frames += _id3_text("TPE1", artist)
-        if album_name:
-            frames += _id3_text("TALB", album_name)
-        if album_artists:
-            frames += _id3_text("TPE2", " / ".join(album_artists))
-        if meta.get("no"):
-            frames += _id3_text("TRCK", str(meta["no"]))
-        published = _int(meta.get("publishTime"))
-        if published > 0:
-            frames += _id3_text("TYER", datetime.fromtimestamp(published / 1000).strftime("%Y"))
-        genres = meta.get("tag") or []
-        if isinstance(genres, list) and genres:
-            frames += _id3_text("TCON", " / ".join(str(g) for g in genres[:5]))
-        if meta.get("copyright"):
-            frames += _id3_text("TCOP", str(meta["copyright"]))
-        if meta.get("composers"):
-            frames += _id3_text("TCOM", str(meta["composers"]))
-        lyric = ""
-        try:
-            lyric_data = upstream_json("/lyric/new", {"id": str(song_id)})
-            lrc = ((lyric_data.get("lrc") or {}).get("lyric")) or ""
-            yrc = ((lyric_data.get("yrc") or {}).get("lyric")) or ""
-            lyric = lrc.strip() or yrc.strip()
-        except Exception as exc:
-            print(f"[tag] 歌词获取失败 {song_id}: {exc}")
+        frames += _id3_text("TIT2", f["title"])
+        frames += _id3_text("TPE1", f["artist"])
+        if f["album"]:
+            frames += _id3_text("TALB", f["album"])
+        if f["album_artist"]:
+            frames += _id3_text("TPE2", f["album_artist"])
+        if f["track"]:
+            frames += _id3_text("TRCK", f["track"])
+        if f["year"]:
+            frames += _id3_text("TYER", f["year"])
+        if f["genre"]:
+            frames += _id3_text("TCON", f["genre"])
+        if f["copyright"]:
+            frames += _id3_text("TCOP", f["copyright"])
+        if f["composer"]:
+            frames += _id3_text("TCOM", f["composer"])
+        lyric = _fetch_lyric_text(song_id)
         if lyric:
             frames += _id3_frame("USLT", b"\x03" + b"zho\x00" + lyric.encode("utf-8"))
         cover = fetch_remote_cover(str(song_id), meta)
@@ -911,9 +992,117 @@ def enrich_mp3_tags(path: Path, song_id: str, meta: dict) -> None:
             (size >> 21) & 0x7F, (size >> 14) & 0x7F, (size >> 7) & 0x7F, size & 0x7F
         ])
         path.write_bytes(header + bytes(frames) + audio)
-        print(f"[tag] 已补全 ID3: {name} - {artist} (歌词={bool(lyric)}, 封面={bool(cover)})")
+        print(f"[tag] 已补全 ID3: {f['title']} - {f['artist']} (歌词={bool(lyric)}, 封面={bool(cover)})")
     except Exception as exc:
         print(f"[tag] 补全 ID3 失败 {song_id}: {exc}")
+
+
+def _flac_block(block_type: int, payload: bytes, last: bool = False) -> bytes:
+    return bytes([(block_type & 0x7F) | (0x80 if last else 0)]) + len(payload).to_bytes(3, "big") + payload
+
+
+def _vorbis_comment_block(tags: list[tuple[str, str]]) -> bytes:
+    vendor = b"NaviMusic Agent"
+    out = bytearray(len(vendor).to_bytes(4, "little") + vendor)
+    out += len(tags).to_bytes(4, "little")
+    for key, value in tags:
+        item = f"{key}={value}".encode("utf-8")
+        out += len(item).to_bytes(4, "little") + item
+    return bytes(out)
+
+
+def _flac_picture_block(data: bytes, mime: str) -> bytes:
+    mime_b = (mime or "image/jpeg").encode("latin1", "replace")
+    out = bytearray((3).to_bytes(4, "big"))  # 3 = 前置封面
+    out += len(mime_b).to_bytes(4, "big") + mime_b
+    out += (0).to_bytes(4, "big")            # 描述为空
+    out += (0).to_bytes(4, "big") * 4        # 宽、高、色深、索引色数
+    out += len(data).to_bytes(4, "big") + data
+    return bytes(out)
+
+
+def enrich_flac_tags(path: Path, song_id: str, meta: dict) -> None:
+    """给 FLAC 写入 VORBIS_COMMENT + PICTURE 元数据块，保留 STREAMINFO 等原有块。"""
+    try:
+        raw = path.read_bytes()
+        if not raw.startswith(b"fLaC"):
+            return
+        f = _tag_fields(meta)
+        pos = 4
+        kept: list[tuple[int, bytes]] = []
+        last = False
+        while pos + 4 <= len(raw) and not last:
+            head = raw[pos]
+            last = bool(head & 0x80)
+            btype = head & 0x7F
+            blen = int.from_bytes(raw[pos + 1:pos + 4], "big")
+            payload = raw[pos + 4:pos + 4 + blen]
+            pos += 4 + blen
+            if btype not in (4, 6):  # 替换旧的 VORBIS_COMMENT / PICTURE
+                kept.append((btype, payload))
+        tags = [
+            ("TITLE", f["title"]),
+            ("ARTIST", f["artist"]),
+            ("ALBUM", f["album"]),
+            ("ALBUMARTIST", f["album_artist"]),
+            ("TRACKNUMBER", f["track"]),
+            ("DATE", f["year"]),
+            ("GENRE", f["genre"]),
+            ("COPYRIGHT", f["copyright"]),
+            ("COMPOSER", f["composer"]),
+        ]
+        tags = [(k, v) for k, v in tags if v]
+        lyric = _fetch_lyric_text(song_id)
+        if lyric:
+            tags.append(("LYRICS", lyric))
+        blocks = kept + [(4, _vorbis_comment_block(tags))]
+        cover = fetch_remote_cover(str(song_id), meta)
+        if cover and len(cover[0]) >= 100:
+            blocks.append((6, _flac_picture_block(cover[0], cover[1])))
+        out = bytearray(b"fLaC")
+        for i, (btype, payload) in enumerate(blocks):
+            out += _flac_block(btype, payload, last=(i == len(blocks) - 1))
+        out += raw[pos:]
+        path.write_bytes(out)
+        print(f"[tag] 已补全 FLAC: {f['title']} - {f['artist']} (歌词={bool(lyric)}, 封面={bool(cover)})")
+    except Exception as exc:
+        print(f"[tag] 补全 FLAC 失败 {song_id}: {exc}")
+
+
+def extract_flac_cover(path: Path) -> tuple[bytes, str] | None:
+    """读取 FLAC 内嵌 PICTURE 块作为封面。"""
+    try:
+        with path.open("rb") as fh:
+            if fh.read(4) != b"fLaC":
+                return None
+            while True:
+                head = fh.read(4)
+                if len(head) < 4:
+                    return None
+                last = bool(head[0] & 0x80)
+                btype = head[0] & 0x7F
+                blen = int.from_bytes(head[1:4], "big")
+                payload = fh.read(blen)
+                if btype == 6 and len(payload) >= 32:
+                    mime_len = int.from_bytes(payload[4:8], "big")
+                    p = 8 + mime_len
+                    desc_len = int.from_bytes(payload[p:p + 4], "big")
+                    p += 4 + desc_len + 16  # 宽/高/色深/索引色数
+                    mime = payload[8:8 + mime_len].decode("latin1", "replace")
+                    data = payload[p:]
+                    if data and mime.startswith("image/"):
+                        return data, mime
+                if last:
+                    return None
+    except Exception:
+        return None
+
+
+def enrich_audio_tags(path: Path, song_id: str, meta: dict, ext: str) -> None:
+    if ext.lower() == "flac":
+        enrich_flac_tags(path, song_id, meta)
+    else:
+        enrich_mp3_tags(path, song_id, meta)
 
 
 class AgentHandler(BaseHTTPRequestHandler):
@@ -1050,7 +1239,11 @@ class AgentHandler(BaseHTTPRequestHandler):
                 "logged_in": bool(STORE.config.get("cookie")),
                 "uid": STORE.config.get("uid", ""),
                 "cache_dir": STORE.config["cache_dir"],
-                "quality": STORE.config["quality"],
+                "quality": current_quality(),
+                "qualityLevels": [
+                    {"level": k, "ext": v[0], "label": v[2]}
+                    for k, v in QUALITY_LEVELS.items()
+                ],
                 "days": MAX_DAYS,
                 "today": sum((d["total"] for d in STORE.stats() if d["day"] == datetime.now().date().isoformat()), 0),
                 "cloud_today": sum((d["cloud_total"] for d in STORE.stats() if d["day"] == datetime.now().date().isoformat()), 0),
@@ -1073,6 +1266,22 @@ class AgentHandler(BaseHTTPRequestHandler):
                 STORE.save_config()
                 data = {"code": 803, "msg": "登录成功，cookie 已保存在本机", "uid": STORE.config["uid"]}
             self._json(200, data)
+            return
+        if path == "/car/quality":
+            level = q.get("level", "").lower()
+            if level not in QUALITY_LEVELS:
+                self._json(400, {
+                    "code": 400, "msg": "不支持的音质", "levels": list(QUALITY_LEVELS)
+                })
+                return
+            if STORE.config.get("quality") != level:
+                STORE.config["quality"] = level
+                STORE.save_config()
+            self._json(200, {
+                "code": 200, "quality": level,
+                "ext": quality_ext(level), "label": QUALITY_LEVELS[level][2],
+                "msg": f"音质已切换为 {QUALITY_LEVELS[level][2]}",
+            })
             return
         if path == "/car/categories":
             self._car_categories(q)
@@ -1138,8 +1347,7 @@ class AgentHandler(BaseHTTPRequestHandler):
             if not song_id:
                 self._json(400, {"code": 400, "msg": "缺少 id"})
                 return
-            meta = get_song_meta(song_id)
-            target = Path(STORE.config["cache_dir"]) / song_filename(meta)
+            target = song_cache_path(song_id)
             cached = read_trim(song_id, target)
             if cached:
                 self._json(200, {
@@ -1353,14 +1561,13 @@ class AgentHandler(BaseHTTPRequestHandler):
             self._json(400, {"code": 400, "msg": "缺少 id"})
             return
         meta = get_song_meta(song_id)
-        filename = song_filename(meta)
         target, err = download_cached_mp3(song_id)
         if target is None:
-            if err.startswith("无完整 MP3 音源"):
+            if err.startswith("无完整音源"):
                 STORE.mark_bad(song_id, meta.get("name", ""), meta.get("artist", ""), err)
                 self._json(422, {
                     "code": 422,
-                    "msg": "该曲无完整 MP3 音源（需要登录/VIP，或非 MP3/试听片段）",
+                    "msg": "该曲无完整音源（需要登录/VIP，或格式不支持/试听片段）",
                     "type": None,
                     "freeTrial": True,
                 })
@@ -1371,6 +1578,7 @@ class AgentHandler(BaseHTTPRequestHandler):
         # PC 端后台补齐该曲的 trim 元数据，手机端下次请求即可命中
         schedule_trim(song_id, target)
         STORE.unmark_bad(song_id)
+        filename = target.name
         size = target.stat().st_size
         range_header = self.headers.get("Range", "")
         start, end = 0, size - 1
@@ -1390,7 +1598,7 @@ class AgentHandler(BaseHTTPRequestHandler):
                 status = 206
         length = end - start + 1
         self.send_response(status)
-        self.send_header("Content-Type", "audio/mpeg")
+        self.send_header("Content-Type", quality_mime(target))
         self.send_header("Accept-Ranges", "bytes")
         self.send_header("Content-Length", str(length))
         self.send_header("Content-Disposition", f'inline; filename*=UTF-8\'\'{urllib.parse.quote(filename)}')
@@ -1416,16 +1624,16 @@ class AgentHandler(BaseHTTPRequestHandler):
         STORE.record_cache(sent + len(range_header))
 
     def _car_cover(self, q: dict) -> None:
-        """封面优先级：MP3 内嵌 ID3 APIC → 上游 al.picUrl 代抓缓存 → 404（APK 用渐变红黑）。"""
+        """封面优先级：当前音质文件内嵌封面（MP3 APIC / FLAC PICTURE）→ 上游 al.picUrl 代抓缓存 → 404。"""
         song_id = q.get("id", "")
         if not song_id:
             self._json(400, {"code": 400, "msg": "缺少 id"})
             return
         meta = get_song_meta(song_id)
-        target = Path(STORE.config["cache_dir"]) / song_filename(meta)
+        target = song_cache_path(song_id)
         found = None
         if target.exists() and target.stat().st_size > 1024:
-            found = extract_id3_cover(target)
+            found = extract_id3_cover(target) or extract_flac_cover(target)
         if not found:
             found = fetch_remote_cover(song_id, meta)
         if not found:
@@ -1643,20 +1851,20 @@ def _int(value, default: int = 0) -> int:
 
 
 def probe_song(song_id: str) -> tuple[bool, str]:
-    """检测单曲是否可获得完整 MP3，必要时缓存到本机。"""
+    """检测单曲是否可获得当前音质的完整音频，必要时缓存到本机。"""
     meta = get_song_meta(song_id)
-    filename = song_filename(meta)
-    target = Path(STORE.config["cache_dir"]) / filename
+    target = song_cache_path(song_id)
     if target.exists() and target.stat().st_size > 1024:
         return True, ""
+    filename = song_filename(meta)
     urldata = upstream_json(
         "/song/url/v1",
-        {"id": song_id, "level": STORE.config["quality"], "crypto": "weapi"},
+        {"id": song_id, "level": current_quality(), "crypto": "weapi"},
     )
     entry = (urldata.get("data") or [{}])[0]
     url, ftype, trial = entry.get("url"), entry.get("type"), entry.get("freeTrialInfo")
-    if not url or ftype != "mp3" or trial:
-        return False, "无完整 MP3 音源（需登录/VIP、非 MP3 或试听）"
+    if not url or ftype not in ("mp3", "flac") or trial:
+        return False, "无完整音源（需登录/VIP、格式不支持或试听）"
     try:
         ensure_local_mp3(song_id, filename, url, _int(entry.get("size"), 0))
     except Exception as exc:
@@ -1773,9 +1981,9 @@ class AgentGUI:
         self.up_var = tk.StringVar(value=str(STORE.config["upstream_port"]))
         ttk.Entry(cfg, textvariable=self.up_var, width=7).pack(side="left", padx=(4, 12))
         ttk.Label(cfg, text="音质").pack(side="left")
-        self.quality_var = tk.StringVar(value=str(STORE.config["quality"]))
-        ttk.Combobox(cfg, textvariable=self.quality_var, width=10,
-                     values=["standard", "higher", "exhigh", "lossless"]).pack(side="left", padx=(4, 12))
+        self.quality_var = tk.StringVar(value=_quality_label(current_quality()))
+        ttk.Combobox(cfg, textvariable=self.quality_var, width=20, state="readonly",
+                     values=[v[2] for v in QUALITY_LEVELS.values()]).pack(side="left", padx=(4, 12))
         ttk.Button(cfg, text="保存设置", command=self.save_settings).pack(side="left", padx=4)
         ttk.Button(cfg, text="退出", command=self.on_close).pack(side="right")
 
@@ -1948,7 +2156,7 @@ class AgentGUI:
         messagebox.showinfo("Token", "已复制 X-Player-Token，填入 APK 设置页即可")
 
     def open_cache(self) -> None:
-        path = Path(STORE.config["cache_dir"])
+        path = Path(STORE.config["cache_dir"]) / current_quality()
         path.mkdir(parents=True, exist_ok=True)
         os.startfile(str(path)) if os.name == "nt" else None
 
@@ -1958,7 +2166,7 @@ class AgentGUI:
             messagebox.showerror("错误", "上游端口须为 30489~32000（30488 由本 Agent 监听）")
             return
         STORE.config["upstream_port"] = port
-        STORE.config["quality"] = self.quality_var.get()
+        STORE.config["quality"] = _quality_from_label(self.quality_var.get())
         STORE.save_config()
         self.refresh()
 
