@@ -1,8 +1,9 @@
-"""AlgerMusicPlayer 车载 PC Agent.
+"""NaviMusic 独立车载 PC Agent.
 
-监听 *:30488，向 Android APK 提供带登录态的 /car/* 接口，并透明转发其余
-30488 路由到本机 AlgerMusicPlayer 内嵌 API（默认 30489）。
-所有网易登录 cookie 只保存在本机，不下发给 APK。
+监听 *:30488，向 Android APK 提供带登录态的 /car/* 接口，并自动拉起
+upstream/ 内的本地网易云 API（默认 127.0.0.1:30500）作为上游，不再依赖
+AlgerMusicPlayer 桌面端；其余 30488 路由透明转发到上游。
+所有网易登录 cookie 只保存在本机，不下发给 APK，登录通过 Agent 二维码完成。
 GUI 显示近 30 天每日流量（云端流量与 PC 缓存流量分开统计）。
 """
 
@@ -20,6 +21,7 @@ import os
 import re
 import secrets
 import shutil
+import socket
 import sqlite3
 import subprocess
 import sys
@@ -53,6 +55,8 @@ CACHE_INDEX_PATH = BASE_DIR / "NaviMusic_cache.json"
 BAD_PATH = BASE_DIR / "NaviMusic_unplayable.json"
 MAX_DAYS = 30
 BLOCKED_QUERY = {"proxy", "domain", "realip", "ua"}
+UPSTREAM_DIR = BASE_DIR / "upstream"
+BUILTIN_UPSTREAM_PORT = 30500
 UPSTREAM_PROBE_PORTS = tuple(range(30489, 30499))
 UPSTREAM_TIMEOUT = 12
 DOWNLOAD_TIMEOUT = 60
@@ -95,13 +99,76 @@ def default_config() -> dict:
     return {
         "listen_host": "0.0.0.0",
         "listen_port": 30488,
-        "upstream_port": 30489,
+        "upstream_port": BUILTIN_UPSTREAM_PORT,
         "token": secrets.token_hex(12),
         "cookie": "",
         "uid": "",
         "quality": "higher",
         "cache_dir": str(BASE_DIR / "Music" / "NaviMusic"),
     }
+
+
+class BuiltinUpstream:
+    """管理 upstream/ 内的本地网易云 API 子进程，完全替代 AlgerMusicPlayer 桌面端。"""
+
+    def __init__(self) -> None:
+        self.lock = threading.RLock()
+        self.proc: subprocess.Popen | None = None
+        self.app_js = UPSTREAM_DIR / "node_modules" / "NeteaseCloudMusicApi" / "app.js"
+
+    @staticmethod
+    def port_open(port: int) -> bool:
+        try:
+            with socket.create_connection(("127.0.0.1", port), timeout=0.6):
+                return True
+        except OSError:
+            return False
+
+    def ensure(self, port: int) -> bool:
+        with self.lock:
+            if self.port_open(port):
+                return True
+            if not self.app_js.is_file():
+                print(f"内置网易云 API 未安装: {self.app_js}")
+                return False
+            env = os.environ.copy()
+            env["PORT"] = str(port)
+            flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+            self.proc = subprocess.Popen(
+                ["node", str(self.app_js)],
+                cwd=str(UPSTREAM_DIR), env=env,
+                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                creationflags=flags,
+            )
+            for _ in range(40):
+                if self.port_open(port):
+                    return True
+                time.sleep(0.2)
+            return False
+
+    def stop(self) -> None:
+        with self.lock:
+            proc = self.proc
+            self.proc = None
+            if proc and proc.poll() is None:
+                proc.terminate()
+                try:
+                    proc.wait(timeout=3)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+
+
+BUILTIN_UPSTREAM = BuiltinUpstream()
+
+
+def upstream_watchdog() -> None:
+    """上游意外退出时自动重新拉起内置网易云 API。"""
+    while True:
+        time.sleep(10)
+        try:
+            BUILTIN_UPSTREAM.ensure(upstream_port())
+        except Exception as exc:
+            print(f"内置上游自检异常: {exc}")
 
 
 class Store:
@@ -333,7 +400,7 @@ def upstream_call(
     method: str = "GET",
     body: bytes | None = None,
 ) -> tuple[int, dict, bytes]:
-    """调用本机 AlgerMusicPlayer 30488 内嵌 API；自动附带 timestamp 与 cookie。"""
+    """调用内置本地网易云 API；自动附带 timestamp 与 cookie。"""
     q = {"timestamp": str(int(time.time() * 1000))}
     if params:
         q.update({k: v for k, v in params.items() if v is not None})
@@ -378,58 +445,18 @@ def detect_upstream_port() -> int | None:
     return None
 
 
-DESKTOP_DIRS = [
-    Path(os.environ.get("APPDATA", "")) / "AlgerMusicPlayer",
-    Path(os.environ.get("LOCALAPPDATA", "")) / "AlgerMusicPlayer",
-]
-
-
-def read_desktop_cookie() -> str:
-    """从 AlgerMusicPlayer 桌面端 Electron localStorage 读取已登录的 MUSIC_U。"""
-    music_u = re.compile(r"MUSIC_U=[A-Za-z0-9._%+\-/=]+")
-    csrf = re.compile(r"__csrf=[A-Za-z0-9]+")
-    best = ""
-    blobs: list[bytes] = []
-    for base in DESKTOP_DIRS:
-        if not base.is_dir():
-            continue
-        ls = base / "Local Storage" / "leveldb"
-        if ls.is_dir():
-            for p in (*ls.glob("*.log"), *ls.glob("*.ldb")):
-                try:
-                    blobs.append(p.read_bytes())
-                except OSError:
-                    pass
-        cfg = base / "config.json"
-        if cfg.exists():
-            try:
-                blobs.append(cfg.read_bytes())
-            except OSError:
-                pass
-    for enc in ("utf-16-le", "utf-8"):
-        for blob in blobs:
-            text = blob.decode(enc, errors="ignore")
-            for m in music_u.finditer(text):
-                cookie = m.group(0)
-                cm = csrf.search(text[max(0, m.start() - 40) : m.end() + 80])
-                if cm:
-                    cookie += "; " + cm.group(0)
-                if len(cookie) > len(best):
-                    best = cookie
-    return best
-
-
-def auto_import_desktop_cookie() -> bool:
-    """把桌面端登录态导入 Agent 本机配置；成功与否都不把 cookie 发给客户端。"""
-    cookie = read_desktop_cookie()
+def verify_saved_login() -> bool:
+    """校验 Agent 本机已保存 cookie 是否有效并同步 uid；失败不清除 cookie。"""
+    cookie = STORE.config.get("cookie", "")
     if not cookie:
         return False
-    STORE.config["cookie"] = cookie
-    STORE.save_config()
     status = upstream_json("/login/status", cookie=cookie)
     profile = (status.get("data") or {}).get("profile") or {}
-    if profile.get("userId"):
-        STORE.config["uid"] = str(profile["userId"])
+    uid = profile.get("userId")
+    if not uid:
+        return False
+    if str(uid) != str(STORE.config.get("uid", "")):
+        STORE.config["uid"] = str(uid)
         STORE.save_config()
     return True
 
@@ -1240,7 +1267,7 @@ class AgentHandler(BaseHTTPRequestHandler):
             conn.close()
             STORE.record_cloud(req_up, down)
         except (OSError, http.client.HTTPException) as exc:
-            self._json(502, {"code": 502, "msg": f"无法连接本机 AlgerMusicPlayer ({upstream_port()}): {exc}"})
+            self._json(502, {"code": 502, "msg": f"无法连接内置网易云 API ({upstream_port()}): {exc}"})
 
     def _handle_car(self, parts: urllib.parse.SplitResult) -> None:
         q = {k: v for k, v in urllib.parse.parse_qsl(parts.query, keep_blank_values=True)}
@@ -1919,7 +1946,7 @@ class AgentGUI:
         self.root.geometry("1020x820")
         self.root.minsize(860, 680)
         self._build()
-        auto_import_desktop_cookie()
+        verify_saved_login()
         self.refresh()
 
     def _build(self) -> None:
@@ -1931,7 +1958,7 @@ class AgentGUI:
 
         btns = ttk.Frame(top)
         btns.grid(row=0, column=1, rowspan=2, sticky="e")
-        ttk.Button(btns, text="读取桌面登录", command=self.import_desktop_login).pack(side="left", padx=4)
+        ttk.Button(btns, text="检查登录态", command=self.check_login).pack(side="left", padx=4)
         ttk.Button(btns, text="二维码登录", command=self.qr_login).pack(side="left", padx=4)
         ttk.Button(btns, text="复制 Token", command=self.copy_token).pack(side="left", padx=4)
         ttk.Button(btns, text="打开缓存目录", command=self.open_cache).pack(side="left", padx=4)
@@ -2031,8 +2058,8 @@ class AgentGUI:
         self.audio_var.set(f"云端上行累计 {fmt_size(sum(d['cloud_up'] for d in stats))}")
         self.status_var.set(
             f"监听 {STORE.config['listen_host']}:{STORE.config['listen_port']}  →  "
-            f"AlgerMusicPlayer 127.0.0.1:{upstream_port()}  ｜  "
-            f"{'已登录（cookie 仅存本机，不回传 APK）' if STORE.config.get('cookie') else '未登录：点「读取桌面登录」或「二维码登录」'}"
+            f"内置网易云 API 127.0.0.1:{upstream_port()}  ｜  "
+            f"{'已登录（cookie 仅存本机，不回传 APK）' if STORE.config.get('cookie') else '未登录：点「二维码登录」'}"
         )
         self._draw_chart(stats)
         self.tree.delete(*self.tree.get_children())
@@ -2119,12 +2146,12 @@ class AgentGUI:
             c.create_rectangle(w - 170, 6, w - 158, 18, fill="#FFC24A", outline="")
             c.create_text(w - 154, 6, text="PC 缓存", anchor="nw", fill="#B7C5D8", font=axis_font)
 
-    def import_desktop_login(self) -> None:
-        if auto_import_desktop_cookie():
+    def check_login(self) -> None:
+        if verify_saved_login():
             self.refresh()
-            messagebox.showinfo("导入成功", "已读取 AlgerMusicPlayer 桌面端的登录态，仅保存在本机")
+            messagebox.showinfo("登录正常", "本机登录态有效（cookie 仅保存在本机，不回传 APK）")
         else:
-            messagebox.showwarning("未找到", "未从桌面端读到 MUSIC_U，请确认桌面端已登录，或使用二维码登录")
+            messagebox.showwarning("未登录", "本机尚未登录或登录态已过期，请点「二维码登录」重新登录")
 
     def qr_login(self) -> None:
         win = tk.Toplevel(self.root)
@@ -2192,10 +2219,12 @@ class AgentGUI:
         STORE.config["upstream_port"] = port
         STORE.config["quality"] = _quality_from_label(self.quality_var.get())
         STORE.save_config()
+        BUILTIN_UPSTREAM.ensure(port)
         self.refresh()
 
     def on_close(self) -> None:
         self.server.shutdown()
+        BUILTIN_UPSTREAM.stop()
         self.root.destroy()
 
 
@@ -2236,14 +2265,20 @@ def setup_console() -> None:
 
 def main() -> None:
     setup_console()
+    # 从旧版 AlgerMusicPlayer 默认端口迁移到内置网易云 API
+    if int(STORE.config.get("upstream_port", 0)) == 30489:
+        STORE.config["upstream_port"] = BUILTIN_UPSTREAM_PORT
+        STORE.save_config()
     host = STORE.config["listen_host"]
     port = int(STORE.config["listen_port"])
-    imported = auto_import_desktop_cookie()
+    builtin_ok = BUILTIN_UPSTREAM.ensure(upstream_port())
     server = ThreadingHTTPServer((host, port), AgentHandler)
     print(f"PC Agent 已启动: {host}:{port} -> 127.0.0.1:{upstream_port()}")
-    print(f"桌面端登录态: {'已自动读取' if imported else '未读取（可在 GUI 点二维码登录）'}")
+    print(f"内置网易云 API: {'已启动' if builtin_ok else '启动失败（检查 upstream/ 依赖）'}")
+    print(f"本机登录态: {'有效' if verify_saved_login() else '未登录（可在 GUI 点二维码登录）'}")
     print(f"Token: {STORE.config['token']}")
     threading.Thread(target=server.serve_forever, daemon=True).start()
+    threading.Thread(target=upstream_watchdog, daemon=True).start()
     threading.Thread(target=backfill_missing_trims, daemon=True).start()
     root = tk.Tk()
     AgentGUI(root, server)

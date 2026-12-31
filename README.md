@@ -1,15 +1,16 @@
-# NaviMusic 1.53
+# NaviMusic 1.54
 
 车载极简音乐播放器，面向 Android 7.0（minSdk 24）及以上，配合手机支架与地图分屏使用。应用显示名与包名统一为 `NaviMusic` / `com.navimusic`，本地 PC 服务、缓存目录与数据库均以 `NaviMusic` 命名。
 
-NaviMusic 由两部分组成：手机端 APK 只保存访问 Token、播放状态、EQ 与播放模式，不接触网易云 `MUSIC_U` Cookie；常开电脑上运行 `NaviMusic_agent.py`，监听 `0.0.0.0:30488`，自动读取已登录的 [AlgerMusicPlayer](https://github.com/algerkong/AlgerMusicPlayer) 桌面端登录态，向 APK 提供 `/car/*` 接口，并按音质把完整音频缓存到本地 `Music/NaviMusic/<quality>/`（`higher` 兼容旧根目录 MP3）。手机固定访问 `http://你的域名:30488/`，经路由器端口转发落到电脑 Agent。
+NaviMusic 由两部分组成：手机端 APK 只保存访问 Token、播放状态、EQ 与播放模式，不接触网易云 `MUSIC_U` Cookie；常开电脑上运行 `NaviMusic_agent.py`，监听 `0.0.0.0:30488`，自动拉起 `upstream/` 内的本地网易云 API（[NeteaseCloudMusicApi](https://github.com/Binaryify/NeteaseCloudMusicApi)，默认 `127.0.0.1:30500`），不再依赖 [AlgerMusicPlayer](https://github.com/algerkong/AlgerMusicPlayer) 桌面端，登录通过 Agent 自带二维码完成，向 APK 提供 `/car/*` 接口，并按音质把完整音频缓存到本地 `Music/NaviMusic/<quality>/`（`higher` 兼容旧根目录 MP3）。手机固定访问 `http://你的域名:30488/`，经路由器端口转发落到电脑 Agent。
 
 ## 版本与提交规则
 
-当前版本 `1.53`（`versionCode 54`）。此后每次代码修改，`versionName` 递增 `0.01`（如 `1.54`、`1.55`），`versionCode` 加 1，更新 APK 文件名 `NaviMusic-<版本>.apk`，然后提交并推送 GitHub，并在 Releases 发布对应 APK 附件，提交信息写明变更点。README 的版本记录同步更新。
+当前版本 `1.54`（`versionCode 55`）。此后每次代码修改，`versionName` 递增 `0.01`（如 `1.55`、`1.56`），`versionCode` 加 1，更新 APK 文件名 `NaviMusic-<版本>.apk`，然后提交并推送 GitHub，并在 Releases 发布对应 APK 附件，提交信息写明变更点。README 的版本记录同步更新。
 
 | 版本 | 说明 |
 |---|---|
+| 1.54 | PC Agent 彻底脱离 AlgerMusicPlayer 桌面端：在 `upstream/` 内置本地网易云 API（NeteaseCloudMusicApi 4.34.1），Agent 启动自动拉起并看护（默认 `127.0.0.1:30500`，旧配置 `30489` 自动迁移）；移除桌面端 localStorage 明文 `MUSIC_U` 扫描与「未从桌面端读到 MUSIC_U」弹窗，登录改为 Agent 自身二维码登录并持久化本机 Cookie，GUI 改为「检查登录态 / 二维码登录」；APK 设置页测试连接文案由「桌面端已登录」改为「已登录」 |
 | 1.53 | 首页顶部空间收紧：搜索、喜欢、设置三个图标统一为 44dp（紧凑布局 38dp）并顶部对齐，音质标识仍位于设置图标下方；内容区顶部 padding 由 10dp 降至 6dp，时间行与进度条上边距归零，时间行与进度条整体上移约 24dp，歌词可视区相应增大 |
 | 1.52 | PC Agent 每日明细新增「标准 / 较高 / 极高 / 无损」四列，按请求发生时的音质统计 `/car/stream` 与 `/car/prefetch` 音频请求次数（`daily` 表自动迁移新增 `q_standard`/`q_higher`/`q_exhigh`/`q_lossless`，历史行补 0）；网页版顶栏设置图标下的音质标识改为可直接点击切换的下拉，与设置弹窗音质下拉双向同步，均通过 `/car/quality?level=` 联动 PC Agent 与 APK |
 | 1.51 | 首页设置图标下方新增当前音质中文标识（标准 128k MP3 / 较高 192k MP3 / 极高 320k MP3 / 无损 FLAC），从设置页返回或 `onResume` 自动同步；网页版 `web/` 同步在顶栏设置图标下显示音质标识，设置弹窗新增音质下拉并通过 `/car/quality?level=` 与 PC Agent、APK 联动；修复网页版切歌后主列表「正在播放」与 `♪` 标注仍停留在首曲的问题，改为按当前歌曲 id 增量刷新主列表与队列标注，不重绘整页、不丢失滚动位置 |
@@ -77,7 +78,7 @@ NaviMusic 由两部分组成：手机端 APK 只保存访问 Token、播放状�
 
 | 文件 | 作用 |
 |---|---|
-| `NaviMusic-1.53.apk` | 手机端安装包（版本 1.53，亦发布在 GitHub Releases） |
+| `NaviMusic-1.54.apk` | 手机端安装包（版本 1.54，亦发布在 GitHub Releases） |
 | `app/` | Android 工程源码（Java、布局、矢量图标、Manifest） |
 | `web/` | 网页版客户端静态文件（`index.html`、`app.js`、`style.css`），浏览器直连 PC Agent `/car/*` |
 | `NaviMusic_agent.py` | PC 端常驻 Agent，监听 `*:30488`，提供 `/car/*`、30 天流量 GUI、不可播放列表与重检 |
@@ -98,7 +99,7 @@ NaviMusic 由两部分组成：手机端 APK 只保存访问 Token、播放状�
 
 ### 1. 电脑端准备
 
-安装并登录 [AlgerMusicPlayer](https://github.com/algerkong/AlgerMusicPlayer)（网易云音乐），保持常年运行。其内嵌 API 默认绑定 `127.0.0.1:30488`，因此由 NaviMusic Agent 接手公网/局域网的 `30488`，自动探测上游顺延端口 `30489–30498`（当前配置 `30489`）。确认电脑与手机在同一局域网，并记录电脑局域网 IP（下文用 `<电脑局域网IP>` 代替）。
+需要 Node.js 18+（本机已验证 Node 22）与 Python 3.10+；不需要安装或登录 AlgerMusicPlayer。首次部署在项目根目录执行 `npm install --prefix upstream --registry=https://registry.npmmirror.com`（或在 `upstream/` 执行 `npm install`），安装本地网易云 API 依赖（Node 模块位于 `upstream/node_modules/`，已加入 `.gitignore`，不会提交）。确认电脑与手机在同一局域网，并记录电脑局域网 IP（下文用 `<电脑局域网IP>` 代替）。
 
 ### 2. 启动 NaviMusic Agent
 
@@ -108,7 +109,7 @@ NaviMusic 由两部分组成：手机端 APK 只保存访问 Token、播放状�
 pythonw NaviMusic_agent.py
 ```
 
-默认不弹出命令行窗口，只显示「NaviMusic PC Agent · 监听 *:30488」GUI；如需查看实时请求日志，改用 `python NaviMusic_agent.py --console`。首次启动会自动从 `%APPDATA%\AlgerMusicPlayer\Local Storage\leveldb` 读取 `MUSIC_U` 与 `__csrf`；若未登录，可在 GUI 点「读取桌面登录」或「二维码登录」。Token 位于本机 `NaviMusic_config.json` 的 `token` 字段，只填到 APK，不要把 Cookie 填进 APK，也不要把真实 Token 写进公开文档或提交到仓库。
+默认不弹出命令行窗口，只显示「NaviMusic PC Agent · 监听 *:30488」GUI；如需查看实时请求日志，改用 `python NaviMusic_agent.py --console`。Agent 启动会自动拉起 `upstream/node_modules/NeteaseCloudMusicApi/app.js`（默认 `127.0.0.1:30500`，旧配置 `30489` 自动迁移），并由看护线程在意外退出时重启；登录只保存在本机 `NaviMusic_config.json`，首次使用或登录过期时在 GUI 点「二维码登录」，「检查登录态」可校验当前 Cookie 有效性。Token 位于 `NaviMusic_config.json` 的 `token` 字段，只填到 APK，不要把 Cookie 填进 APK，也不要把真实 Token 写进公开文档或提交到仓库。
 
 GUI 包含近 30 天每日流量图（云端流量与 PC 缓存流量并列双柱）、每日明细分列显示云端下行/上行/合计与 PC 缓存以及标准/较高/极高/无损四档音频请求次数、近 30 天云端与缓存分别合计、云端上行累计、上游端口与中文音质下拉设置（标准/较高/极高/无损，与 APK 设置页通过 `/car/quality` 双向同步），以及「不可播放列表」Treeview、重检不可播放列表、清空列表按钮。点击「重检不可播放列表」会逐首重新探测并缓存，恢复后自动从黑名单移出。点击「打开缓存目录」会进入当前音质对应的子目录。
 
@@ -118,13 +119,13 @@ GUI 包含近 30 天每日流量图（云端流量与 PC 缓存流量并列双�
 
 ### 4. 手机安装与设置
 
-从 GitHub Releases 下载 `NaviMusic-1.53.apk`（或使用本仓库同名文件）安装，包名 `com.navimusic`。首次安装若提示 `INSTALL_FAILED_USER_RESTRICTED`，在小米手机「设置 → 开发者选项 → USB 安装（通过 USB 安装应用）」开启并在弹窗点允许；其他品牌需允许「安装未知应用」。
+从 GitHub Releases 下载 `NaviMusic-1.54.apk`（或使用本仓库同名文件）安装，包名 `com.navimusic`。首次安装若提示 `INSTALL_FAILED_USER_RESTRICTED`，在小米手机「设置 → 开发者选项 → USB 安装（通过 USB 安装应用）」开启并在弹窗点允许；其他品牌需允许「安装未知应用」。
 
 打开 NaviMusic → 右上角齿轮进入设置：
 
 - 远端 API 地址：`http://你的域名:30488/`（局域网调试可用 `http://<电脑IP>:30488/`）
 - 访问密钥 X-Player-Token：`<你的 X-Player-Token>`（与 `NaviMusic_config.json` 一致）
-- 点「测试连接」，显示「已连通 · 上游端口 30489 · 音质 higher · 桌面端已登录」即为成功
+- 点「测试连接」，显示「已连通 · 上游端口 30500 · 音质 higher · 已登录」即为成功
 - 音质：标准 128k MP3 / 较高 192k MP3（默认）/ 极高 320k MP3 / 无损 FLAC，切换后同步 PC Agent 与手机端；两端按 `<quality>` 分目录缓存，无损单曲约 30–95MB，切换后对新播放歌曲生效，正在播放的歌曲不中断
 - EQ：9 组预设（默认「手机外放 · 清晰（推荐）」，另有车载路噪补偿、人声清晰、流行、摇滚、电子、柔和夜间、关闭），按设备实际 Equalizer 频段自动映射
 - 「定时停止播放」：开关 + 1–180 分钟滑动条，开启后按绝对时间倒计时，到时自动暂停并提示「定时停止：已暂停播放」；重启 App 后定时仍有效

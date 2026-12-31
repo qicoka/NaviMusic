@@ -173,7 +173,7 @@ public class SettingsActivity extends android.app.Activity {
                     JSONObject o = Api.getJson(this, "car/status", null);
                     String msg = "已连通 · 上游端口 " + o.optInt("upstream_port")
                             + " · 音质 " + o.optString("quality", Prefs.quality(this))
-                            + " · " + (o.optBoolean("logged_in") ? "桌面端已登录" : "未登录（需扫码）");
+                            + " · " + (o.optBoolean("logged_in") ? "已登录" : "未登录（需扫码）");
                     runOnUiThread(() -> statusText.setText(msg));
                 } catch (Exception e) {
                     runOnUiThread(() -> statusText.setText("连接失败: " + e.getMessage()));

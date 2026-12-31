@@ -1,0 +1,12 @@
+{
+  "name": "navimusic-upstream",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Local Netease Cloud Music API backend for NaviMusic PC Agent",
+  "scripts": {
+    "start": "node node_modules/NeteaseCloudMusicApi/app.js"
+  },
+  "dependencies": {
+    "NeteaseCloudMusicApi": "4.34.1"
+  }
+}
