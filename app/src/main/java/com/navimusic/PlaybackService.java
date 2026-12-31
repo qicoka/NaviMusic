@@ -483,11 +483,11 @@ public class PlaybackService extends Service {
         return lyrics;
     }
 
-    /** 进度与时长相对裁剪后的有效区间，保证歌词时间轴与 UI 对齐。 */
+    /** 进度与时长使用文件绝对时间：起播即显示真实 trim 起点，歌词 LRC 时间轴也按绝对时间对齐。 */
     public int positionMs() {
         if (!ready || player == null) return 0;
         try {
-            return Math.max(0, player.getCurrentPosition() - trimStartMs);
+            return Math.max(0, player.getCurrentPosition());
         } catch (Exception e) {
             return 0;
         }
@@ -495,9 +495,8 @@ public class PlaybackService extends Service {
 
     public int durationMs() {
         if (!ready || player == null) return 0;
-        if (trimEndMs > trimStartMs) return trimEndMs - trimStartMs;
         try {
-            return Math.max(0, player.getDuration() - trimStartMs);
+            return Math.max(0, player.getDuration());
         } catch (Exception e) {
             return 0;
         }
@@ -508,14 +507,14 @@ public class PlaybackService extends Service {
         return localSavePercent;
     }
 
-    /** 按裁剪后的有效区间定位进度，并重排无缝预载定时器。 */
+    /** 按文件绝对时间定位进度（限制在有效区间内），并重排无缝预载定时器。 */
     public void seekTo(int posMs) {
         if (!ready || player == null) return;
         try {
             int start = Math.max(0, trimStartMs);
             int end = trimEndMs > trimStartMs ? trimEndMs : player.getDuration();
             int target = end > start + GAPLESS_CUT_LEAD_MS
-                    ? Math.min(end - GAPLESS_CUT_LEAD_MS, start + Math.max(0, posMs))
+                    ? Math.min(end - GAPLESS_CUT_LEAD_MS, Math.max(start, Math.max(0, posMs)))
                     : start;
             player.seekTo(target);
             scheduleGapless(playGeneration, current());
@@ -1206,8 +1205,8 @@ public class PlaybackService extends Service {
     private void startPlayback(final int gen, final Song s, String url, int seekMs) {
         activePlaybackGen = gen;
         ready = false;
-        // seekMs 为相对裁剪起点的位置，叠加 trimStartMs 后直接跳过头部的静音/淡入
-        pendingSeek = Math.max(0, trimStartMs) + Math.max(0, seekMs);
+        // seekMs 为文件绝对时间；无指定起点时落到 trimStartMs，跳过头部的静音/前奏
+        pendingSeek = seekMs > 0 ? Math.max(0, seekMs) : Math.max(0, trimStartMs);
         try {
             player.reset();
             if (s.isLocal()) {
