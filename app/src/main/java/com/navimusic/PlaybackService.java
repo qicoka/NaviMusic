@@ -168,6 +168,9 @@ public class PlaybackService extends Service {
     private Runnable crossfadeTimer = null;
     private Runnable fadeStartTimer = null;
     private Runnable prewarmTimer = null;
+    private Runnable waitNextTimer = null;
+    private Runnable restoreVolumeTick = null;
+    private float playerVolume = 1f;
     private long cutDeadlineAt = 0L;
     private final Runnable fadeVolumeTick = new Runnable() {
         @Override public void run() {
@@ -185,12 +188,20 @@ public class PlaybackService extends Service {
                 if (now >= fadeInEndAt) fadeInActive = false;
             }
             if (now >= cutAt) {
+                // 接棒播放器未就绪时不复位已淡下的音量，直接走常规切歌，由下一首起播淡入承接
+                if (nextPlayer == null || !nextPrepared || !uiSwitchedToNext) {
+                    Api.log("cut fallback: next preload not ready");
+                    cancelCrossfade();
+                    releaseNextPlayerOnly();
+                    next();
+                    return;
+                }
                 // 接棒播放器尚未真正出声时短暂延后释放旧歌，最多 600ms，避免自动切歌出现空档
-                if (uiSwitchedToNext && nextPlayer != null && !nextPlayer.isPlaying() && now < cutDeadlineAt) {
+                if (!nextPlayer.isPlaying() && now < cutDeadlineAt) {
                     main.postDelayed(this, 40);
                     return;
                 }
-                Api.log("cut reached: npPlaying=" + (nextPlayer != null && nextPlayer.isPlaying())
+                Api.log("cut reached: npPlaying=" + nextPlayer.isPlaying()
                         + " · late=" + Math.max(0L, now - cutAt) + "ms");
                 crossfadeRunning = false;
                 fadeOutActive = false;
@@ -1528,6 +1539,14 @@ public class PlaybackService extends Service {
             main.removeCallbacks(prewarmTimer);
             prewarmTimer = null;
         }
+        if (waitNextTimer != null) {
+            main.removeCallbacks(waitNextTimer);
+            waitNextTimer = null;
+        }
+        if (restoreVolumeTick != null) {
+            main.removeCallbacks(restoreVolumeTick);
+            restoreVolumeTick = null;
+        }
         cancelCrossfade();
     }
 
@@ -1578,10 +1597,10 @@ public class PlaybackService extends Service {
         player = np;
     }
 
+    /** 作废无缝预载与淡化：绝不把已淡下的当前歌音量拉回 1，避免「停一下又放当前歌」的回弹。 */
     private void cancelGapless() {
         cancelTimersOnly();
         releaseNextPlayerOnly();
-        setPlayerVolume(player, 1f);
     }
 
     /** 返回 {淡出毫秒, 淡进毫秒, 重叠毫秒}：淡出保留完整设置时长，重叠封顶 2 秒。 */
@@ -1612,7 +1631,9 @@ public class PlaybackService extends Service {
         long remain = Math.max(0, end - pos - cutLead);
         long[] fades = effectiveFades();
         long outMs = fades[0], inMs = fades[1], overlapMs = fades[2];
-        long preloadDelay = Math.min(2000L, Math.max(0, remain - overlapMs - 1500L));
+        // 靠近切歌点时立即预载，不等待最多 2 秒的延迟，给 HEAD 预检与缓冲留足时间
+        long preloadDelay = remain <= outMs + 2500L ? 0L
+                : Math.min(2000L, Math.max(0, remain - overlapMs - 1500L));
         preloadTimer = () -> {
             preloadTimer = null;
             preloadNext(gen);
@@ -1626,6 +1647,12 @@ public class PlaybackService extends Service {
             main.postDelayed(endTimer, remain);
             return;
         }
+        // 剩余时间不足完整淡出时压缩淡化窗口，保证淡到 0 时正好到达切歌点
+        if (remain < outMs) {
+            outMs = remain;
+            overlapMs = Math.min(overlapMs, remain);
+        }
+        final long effectiveOutMs = outMs;
         long now = SystemClock.uptimeMillis();
         cutAt = now + remain;
         cutDeadlineAt = cutAt + 600L;
@@ -1633,7 +1660,6 @@ public class PlaybackService extends Service {
         fadeOutEndAt = cutAt;
         fadeInStartAt = cutAt - overlapMs;
         fadeInEndAt = cutAt;
-        crossfadeRunning = true;
         if (overlapMs > 0) {
             // 重叠起点前 300ms 以 0 音量提前起播预热解码/缓冲，不推进可感知的歌词进度
             final long prewarmDelay = Math.max(0L, fadeInStartAt - now - 300L);
@@ -1654,14 +1680,69 @@ public class PlaybackService extends Service {
         fadeStartTimer = () -> {
             fadeStartTimer = null;
             if (gen != playGeneration || !playing || player == null) return;
-            fadeOutActive = outMs > 0;
+            // 预载未就绪绝不启动淡出，否则到切歌点无接棒播放器可提升，会回退并造成音量回弹
+            if (nextPlayer == null || !nextPrepared || nextSong == null) {
+                Api.log("fade-out deferred: next preload not ready · remain=" + Math.max(0L, cutAt - SystemClock.uptimeMillis()) + "ms");
+                waitForNextReady(gen, s);
+                return;
+            }
+            crossfadeRunning = true;
+            fadeOutActive = effectiveOutMs > 0;
             startFadeTick();
-            if (outMs > 0) Api.log("fade-out started: " + outMs + "ms · cut in " + (cutAt - SystemClock.uptimeMillis()) + "ms");
+            if (effectiveOutMs > 0) Api.log("fade-out started: " + effectiveOutMs + "ms · cut in " + (cutAt - SystemClock.uptimeMillis()) + "ms");
         };
         main.postDelayed(fadeStartTimer, Math.max(0L, fadeOutStartAt - now));
         if (overlapMs > 0) {
             scheduleCrossfadeStart(gen, Math.max(0L, fadeInStartAt - now));
         }
+    }
+
+    /** 淡出起点前接棒未就绪：暂缓淡出并立即加速预载，就绪后按当前位置重算切歌点。 */
+    private void waitForNextReady(final int gen, final Song s) {
+        cancelTimersOnly();
+        final long deadline = SystemClock.uptimeMillis() + 5000L;
+        preloadNext(gen);
+        waitNextTimer = new Runnable() {
+            int tries = 0;
+            @Override public void run() {
+                waitNextTimer = null;
+                if (gen != playGeneration || !playing || player == null) return;
+                if (nextPlayer != null && nextPrepared && nextSong != null) {
+                    Api.log("gapless wait done: " + nextSong.name);
+                    scheduleGapless(gen, s);
+                    return;
+                }
+                if (SystemClock.uptimeMillis() >= deadline) {
+                    Api.log("gapless wait timeout: continue without fade-out");
+                    restoreFadedVolume();
+                    return;
+                }
+                if (++tries == 10) preloadNext(gen);
+                waitNextTimer = this;
+                main.postDelayed(this, 200L);
+            }
+        };
+        main.postDelayed(waitNextTimer, 200L);
+    }
+
+    /** 从当前淡化音量线性恢复到主音量，避免取消淡化时突跳。 */
+    private void restoreFadedVolume() {
+        if (restoreVolumeTick != null) main.removeCallbacks(restoreVolumeTick);
+        final float from = playerVolume;
+        final long startAt = SystemClock.uptimeMillis();
+        restoreVolumeTick = new Runnable() {
+            @Override public void run() {
+                if (!playing || player == null) {
+                    restoreVolumeTick = null;
+                    return;
+                }
+                float p = clamp01((float) (SystemClock.uptimeMillis() - startAt) / 400L);
+                setPlayerVolume(player, from + (masterVolume - from) * p);
+                if (p < 1f) main.postDelayed(this, 30L);
+                else restoreVolumeTick = null;
+            }
+        };
+        main.postDelayed(restoreVolumeTick, 0L);
     }
 
     private void startFadeTick() {
@@ -1755,6 +1836,8 @@ public class PlaybackService extends Service {
 
     /** 第二个 MediaPlayer 与当前播放器共享 AudioSession，使 EQ 与系统无缝切换同时生效。 */
     private void prepareNextPlayer(int gen, int idx, Song s, String url, int[] trim) {
+        // 并发预载不得把已就绪的同曲接棒播放器拆掉，否则淡化中会突然丢失 nextPlayer
+        if (nextPrepared && nextPlayer != null && nextSong != null && nextSong.id.equals(s.id)) return;
         releaseNextPlayerOnly();
         MediaPlayer np = new MediaPlayer();
         np.setAudioStreamType(AudioManager.STREAM_MUSIC);
@@ -1787,7 +1870,7 @@ public class PlaybackService extends Service {
                 Api.log("gapless preload error: " + s.name + " " + what + "/" + extra);
                 cancelCrossfade();
                 releaseNextPlayerOnly();
-                setPlayerVolume(player, 1f);
+                restoreFadedVolume();
                 scheduleGapless(gen, current());
             } else {
                 handlePlaybackFailure(gen, s, "播放异常（" + what + "/" + extra + "）", false);
@@ -2177,6 +2260,7 @@ public class PlaybackService extends Service {
 
     private void setPlayerVolume(MediaPlayer mp, float v) {
         float vol = clamp01(v);
+        if (mp == player) playerVolume = vol;
         try { if (mp != null) mp.setVolume(vol, vol); } catch (Exception ignored) {}
     }
 
