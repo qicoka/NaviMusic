@@ -1253,7 +1253,33 @@ public class PlaybackService extends Service {
         return cached != null ? cached : new int[]{0, 0};
     }
 
-    /** 首行歌词前 2 秒、末行歌词后 3 秒；无有效歌词返回 null 以回退静音 trim。 */
+    /** 歌词元信息前缀（Intro / 作词 / 作曲 / 编曲 / 制作人等），不参与前奏尾奏裁剪。 */
+    private static final String[] LYRIC_META_PREFIXES = {
+            "intro", "outro", "interlude", "instrumental", "纯音乐", "前奏", "间奏", "尾奏",
+            "作词", "作曲", "编曲", "制作人", "制作", "监制", "混音", "录音", "母带",
+            "弦乐", "和声", "配唱", "吉他", "贝斯", "鼓", "键盘", "词/曲", "词曲",
+            "音乐总监", "出品", "发行", "版权", "整理", "翻译",
+            "lyrics", "lyric", "composer", "composed", "arranger", "arranged",
+            "producer", "produced", "mixed", "mastered", "written", "op", "sp"
+    };
+
+    private static boolean isLyricMetadata(String text) {
+        String t = text == null ? "" : text.trim().toLowerCase();
+        if (t.isEmpty()) return true;
+        for (String p : LYRIC_META_PREFIXES) {
+            if (!t.startsWith(p)) continue;
+            // 纯英文短前缀要求后接空白或标点，避免把 "Introduce..." 之类歌词误判为元信息
+            if (p.matches("[a-z]+") && t.length() > p.length()) {
+                char c = t.charAt(p.length());
+                if (!Character.isWhitespace(c) && c != ':' && c != '：'
+                        && c != '-' && c != '/' && c != '(' && c != '[') continue;
+            }
+            return true;
+        }
+        return false;
+    }
+
+    /** 按首尾实际演唱歌词各减 2 秒/加 3 秒；无有效歌词返回 null 以回退静音 trim。 */
     private int[] lyricTrimFor(Song s) {
         String text = LocalMusic.readLyrics(this, s);
         if (text.isEmpty()) {
@@ -1271,9 +1297,16 @@ public class PlaybackService extends Service {
         }
         if (text.isEmpty()) return null;
         Lyrics parsed = Lyrics.parse(text);
-        if (parsed.size() == 0) return null;
-        int a = (int) Math.max(0, parsed.timeAt(0) - LYRIC_INTRO_LEAD_MS);
-        int b = (int) (parsed.timeAt(parsed.size() - 1) + LYRIC_OUTRO_TAIL_MS);
+        int first = -1;
+        int last = -1;
+        for (int i = 0; i < parsed.size(); i++) {
+            if (isLyricMetadata(parsed.at(i))) continue;
+            if (first < 0) first = i;
+            last = i;
+        }
+        if (first < 0) return null;
+        int a = (int) Math.max(0, parsed.timeAt(first) - LYRIC_INTRO_LEAD_MS);
+        int b = (int) (parsed.timeAt(last) + LYRIC_OUTRO_TAIL_MS);
         return b > a ? new int[]{a, b} : null;
     }
 

@@ -1,4 +1,4 @@
-# NaviMusic 1.56
+# NaviMusic 1.57
 
 车载极简音乐播放器，面向 Android 7.0（minSdk 24）及以上，配合手机支架与地图分屏使用。应用显示名与包名统一为 `NaviMusic` / `com.navimusic`，本地 PC 服务、缓存目录与数据库均以 `NaviMusic` 命名。
 
@@ -6,10 +6,11 @@ NaviMusic 由两部分组成：手机端 APK 只保存访问 Token、播放状�
 
 ## 版本与提交规则
 
-当前版本 `1.56`（`versionCode 57`）。此后每次代码修改，`versionName` 递增 `0.01`（如 `1.57`、`1.58`），`versionCode` 加 1，更新 APK 文件名 `NaviMusic-<版本>.apk`，然后提交并推送 GitHub，并在 Releases 发布对应 APK 附件，提交信息写明变更点。README 的版本记录同步更新。
+当前版本 `1.57`（`versionCode 58`）。此后每次代码修改，`versionName` 递增 `0.01`（如 `1.58`、`1.59`），`versionCode` 加 1，更新 APK 文件名 `NaviMusic-<版本>.apk`，然后提交并推送 GitHub，并在 Releases 发布对应 APK 附件，提交信息写明变更点。README 的版本记录同步更新。
 
 | 版本 | 说明 |
 |---|---|
+| 1.57 | 「跳过前奏 尾奏」过滤歌词中的元信息行（Intro / Outro / 作词 / 作曲 / 编曲 / 制作人 / 混音 / Lyrics by / Composed by 等）再取首尾实际演唱歌词计算有效区间，避免署名行拖慢起播或切歌；例如《欧若拉》不再从 `[00:24.523]编曲 : 吕绍淳` 起播，而是从 `[00:36.492]神秘北极圈` 前 2 秒起播；歌词展示区仍完整显示所有行，过滤后无演唱歌词时回退「跳过空白」 |
 | 1.56 | 进度条与歌词统一为文件绝对时间：`positionMs()` / `durationMs()` 不再减 `trimStartMs`，无缝切歌或歌词/静音裁剪起播时进度条直接显示真实起点（如 `0:18`）而非 `0:00`；歌词高亮、车机首行字幕、双击歌词定位、划圈 seek 与断点续播全部按文件绝对时间对齐，修正此前 `trimStartMs` 量级的歌词滞后 |
 | 1.55 | 设置页「无缝播放 / 头尾处理」由开关改为三档下拉：**关闭**（不裁剪头尾、仍提前预载下一首，整首播完自然切歌）、**跳过空白**（沿用 PC/手机两端头尾静音 trim，无 trim 提前 2 秒切）、**跳过前奏 尾奏**（按首行歌词前 2 秒起播、末行歌词后 3 秒切歌，无有效歌词自动回退跳过空白）；三档均提前预载下一首并共享 AudioSession，歌词有效区间与静音 trim 分开计算互不覆盖，切换模式即时重算当前曲目有效区间，兼容旧版布尔开关配置 |
 | 1.54 | PC Agent 彻底脱离 AlgerMusicPlayer 桌面端：在 `upstream/` 内置本地网易云 API（NeteaseCloudMusicApi 4.34.1），Agent 启动自动拉起并看护（默认 `127.0.0.1:30500`，旧配置 `30489` 自动迁移）；移除桌面端 localStorage 明文 `MUSIC_U` 扫描与「未从桌面端读到 MUSIC_U」弹窗，登录改为 Agent 自身二维码登录并持久化本机 Cookie，GUI 改为「检查登录态 / 二维码登录」；APK 设置页测试连接文案由「桌面端已登录」改为「已登录」 |
@@ -80,7 +81,7 @@ NaviMusic 由两部分组成：手机端 APK 只保存访问 Token、播放状�
 
 | 文件 | 作用 |
 |---|---|
-| `NaviMusic-1.56.apk` | 手机端安装包（版本 1.56，亦发布在 GitHub Releases） |
+| `NaviMusic-1.57.apk` | 手机端安装包（版本 1.57，亦发布在 GitHub Releases） |
 | `app/` | Android 工程源码（Java、布局、矢量图标、Manifest） |
 | `web/` | 网页版客户端静态文件（`index.html`、`app.js`、`style.css`），浏览器直连 PC Agent `/car/*` |
 | `NaviMusic_agent.py` | PC 端常驻 Agent，监听 `*:30488`，提供 `/car/*`、30 天流量 GUI、不可播放列表与重检 |
@@ -121,7 +122,7 @@ GUI 包含近 30 天每日流量图（云端流量与 PC 缓存流量并列双�
 
 ### 4. 手机安装与设置
 
-从 GitHub Releases 下载 `NaviMusic-1.56.apk`（或使用本仓库同名文件）安装，包名 `com.navimusic`。首次安装若提示 `INSTALL_FAILED_USER_RESTRICTED`，在小米手机「设置 → 开发者选项 → USB 安装（通过 USB 安装应用）」开启并在弹窗点允许；其他品牌需允许「安装未知应用」。
+从 GitHub Releases 下载 `NaviMusic-1.57.apk`（或使用本仓库同名文件）安装，包名 `com.navimusic`。首次安装若提示 `INSTALL_FAILED_USER_RESTRICTED`，在小米手机「设置 → 开发者选项 → USB 安装（通过 USB 安装应用）」开启并在弹窗点允许；其他品牌需允许「安装未知应用」。
 
 打开 NaviMusic → 右上角齿轮进入设置：
 
