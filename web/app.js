@@ -1,5 +1,6 @@
 /* NaviMusic 网页版 · 直连 PC Agent（URL + Token 存 localStorage） */
-const LS_SET = 'nm_settings_v1', LS_STATE = 'nm_state_v1', LS_VIEW = 'nm_view_v1', LS_SLEEP = 'nm_sleep_v1';
+const LS_SET = 'nm_settings_v1', LS_STATE = 'nm_state_v1', LS_VIEW = 'nm_view_v1', LS_SLEEP = 'nm_sleep_v1', LS_DNS = 'nm_dns_v1';
+const DOH_URL = 'https://dns.alidns.com/resolve';
 const QUALITY_LEVELS = [['standard','标准 128k MP3'],['higher','较高 192k MP3'],['exhigh','极高 320k MP3'],['lossless','无损 FLAC']];
 const audio = document.getElementById('audio');
 const $ = id => document.getElementById(id);
@@ -9,14 +10,57 @@ let st = loadJson(LS_STATE, {queue:[], qIndex:0, mode:'order', curTime:0});
 let view = { key:'daily', title:'每日推荐', page:1, size:20, cat:'全部', order:'hot', group:'all', keywords:'', force:false, songs:[], playlists:[], total:0, pages:1, kind:'songs' };
 let lyrics = [], lyricIdx = -1, likeMap = {}, watchdog = null, conFails = 0, stateSaveT = 0, sleepTimer = null;
 const coverFail = new Set(), coverCache = {};
+let dnsCache = loadJson(LS_DNS, {host:'', ip:'', at:0}), dnsRefreshing = null, audioDnsRetry = 0;
 
 function loadJson(k, def){ try{ const v = JSON.parse(localStorage.getItem(k)||''); return v && typeof v==='object' ? Object.assign({}, def, v) : def; }catch(e){ return def; } }
 function saveJson(k, v){ try{ localStorage.setItem(k, JSON.stringify(v)); }catch(e){} }
 function esc(s){ return String(s==null?'':s).replace(/[&<>"']/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
 function toast(msg){ const t=document.createElement('div'); t.className='toast'; t.textContent=msg; $('toastWrap').appendChild(t); setTimeout(()=>t.remove(), 2600); }
 function fmtTime(sec){ sec=Math.max(0, Math.floor(Number(sec)||0)); const m=Math.floor(sec/60), s=sec%60; return m+':'+String(s).padStart(2,'0'); }
+function hostOfUrl(u){
+  try{
+    const x = new URL(String(u||'').trim().replace(/\/+$/,'') + '/');
+    if(x.protocol !== 'http:') return '';
+    const h = x.hostname;
+    if(!h || h==='localhost' || /^\d+\.\d+\.\d+\.\d+$/.test(h) || h.includes(':')) return '';
+    return h;
+  }catch(e){ return ''; }
+}
+function applyDnsIp(base){
+  const host = hostOfUrl(base);
+  if(!host || dnsCache.host !== host || !dnsCache.ip) return base;
+  return base.replace('://' + host, '://' + dnsCache.ip);
+}
+async function resolveDoH(host){
+  try{
+    const r = await fetch(DOH_URL + '?name=' + encodeURIComponent(host) + '&type=A', {cache:'no-store'});
+    const d = await r.json();
+    const a = (d.Answer||[]).find(x => x.type === 1 && /^\d+\.\d+\.\d+\.\d+$/.test(x.data||''));
+    return a ? a.data : '';
+  }catch(e){ return ''; }
+}
+async function ensureDnsIp(raw, force){
+  const host = hostOfUrl(raw);
+  if(!host) return;
+  const fresh = !force && dnsCache.host===host && dnsCache.ip && Date.now()-dnsCache.at < 60000;
+  if(fresh) return;
+  if(dnsRefreshing) return dnsRefreshing;
+  dnsRefreshing = (async()=>{
+    const ip = await resolveDoH(host);
+    if(ip){
+      dnsCache = {host, ip, at:Date.now()};
+      saveJson(LS_DNS, dnsCache);
+    }else if(force && dnsCache.host===host){
+      dnsCache = {host, ip:'', at:0};
+      saveJson(LS_DNS, dnsCache);
+    }
+    dnsRefreshing = null;
+  })();
+  return dnsRefreshing;
+}
+function baseUrl(){ return applyDnsIp(String(cfg.url||'').trim().replace(/\/+$/,'')); }
 function apiUrl(path, params){
-  const base = String(cfg.url||'').trim().replace(/\/+$/,'');
+  const base = baseUrl();
   const q = new URLSearchParams();
   Object.keys(params||{}).forEach(k=>{ if(params[k]!==undefined && params[k]!==null && params[k]!=='') q.set(k, String(params[k])); });
   if(cfg.token) q.set('token', cfg.token);
@@ -25,7 +69,12 @@ function apiUrl(path, params){
 }
 async function api(path, params){
   if(!cfg.url || !cfg.token){ toast('请先设置 Agent URL 和 Token'); openSettings(); throw new Error('未配置'); }
-  const r = await fetch(apiUrl(path, params), {cache:'no-store'});
+  let r;
+  try{ r = await fetch(apiUrl(path, params), {cache:'no-store'}); }
+  catch(e){
+    await ensureDnsIp(cfg.url, true);
+    r = await fetch(apiUrl(path, params), {cache:'no-store'});
+  }
   let d; try{ d = await r.json(); }catch(e){ throw new Error('Agent 返回非 JSON（HTTP '+r.status+'）'); }
   if(r.status === 401 || d.code === 401) throw new Error('Token 无效，请检查设置');
   if(d.code === 301) throw Object.assign(new Error(d.msg||'请先在 PC Agent 扫码登录'), {code:301});
@@ -245,7 +294,7 @@ function playSong(i, resumeTime){
   if(!st.queue.length) return;
   st.qIndex = ((i % st.queue.length) + st.queue.length) % st.queue.length;
   const s = curSong();
-  clearWatchdog(); conFails = 0;
+  clearWatchdog(); conFails = 0; audioDnsRetry = 0;
   audio.src = streamUrl(s.id);
   audio.load();
   if(resumeTime>0){ const goT = () => { try{ audio.currentTime = resumeTime; }catch(e){} audio.removeEventListener('loadedmetadata', goT); }; audio.addEventListener('loadedmetadata', goT); }
@@ -349,7 +398,8 @@ async function handlePlayError(){
   const s = curSong(); if(!s) return;
   clearWatchdog();
   let status = 0;
-  try{ const r = await fetch(streamUrl(s.id), {method:'HEAD'}); status = r.status; }catch(e){ status = 0; }
+  try{ const r = await fetch(streamUrl(s.id), {method:'HEAD'}); status = r.status; }
+  catch(e){ await ensureDnsIp(cfg.url, true); try{ const r = await fetch(streamUrl(s.id), {method:'HEAD'}); status = r.status; }catch(e2){ status = 0; } }
   if(status===422){
     toast('该曲无完整 MP3 音源，已加入不可播放列表');
     try{ await api('/car/mark_bad', {id:s.id, name:s.name, artist:s.artist, reason:'网页版播放 422'}); }catch(e){}
@@ -476,7 +526,7 @@ async function testConnection(){
   if(!url || !token){ el.className='conn-result err'; el.textContent='请填写 URL 与 Token'; return; }
   el.className='conn-result'; el.textContent='测试中…';
   try{
-    const r = await fetch(url + '/car/status?token=' + encodeURIComponent(token), {cache:'no-store'});
+    const r = await fetch(applyDnsIp(url) + '/car/status?token=' + encodeURIComponent(token), {cache:'no-store'});
     const d = await r.json();
     if(r.status===401 || d.code===401) throw new Error('Token 无效');
     if(d.code!==200) throw new Error(d.msg||'连接失败');
@@ -490,6 +540,7 @@ function saveSettings(){
   if(!/^https?:\/\/.+/i.test(url)){ toast('URL 需以 http:// 或 https:// 开头'); return; }
   if(!token){ toast('请填写 Token'); return; }
   cfg.url = url; cfg.token = token; saveJson(LS_SET, cfg);
+  ensureDnsIp(url, true);
   $('settingsModal').classList.remove('open');
   setConn('已连通', 'ok');
   toast('设置已保存到浏览器');
@@ -506,7 +557,23 @@ audio.addEventListener('playing', ()=>{ clearWatchdog(); updatePlayerUI(); });
 audio.addEventListener('play', updatePlayerUI);
 audio.addEventListener('pause', updatePlayerUI);
 audio.addEventListener('ended', ()=>nextSong(false));
-audio.addEventListener('error', ()=>{ if(audio.src) handlePlayError(); });
+audio.addEventListener('error', ()=>{
+  if(!audio.src) return;
+  const s = curSong();
+  if(s && audioDnsRetry < 1){
+    audioDnsRetry++;
+    const at = audio.currentTime;
+    ensureDnsIp(cfg.url, true).then(()=>{
+      audio.src = streamUrl(s.id);
+      audio.load();
+      if(at>0){ const go=()=>{ try{ audio.currentTime = at; }catch(e){} audio.removeEventListener('loadedmetadata', go); }; audio.addEventListener('loadedmetadata', go); }
+      audio.play().catch(()=>{});
+    });
+    return;
+  }
+  audioDnsRetry = 0;
+  handlePlayError();
+});
 document.addEventListener('keydown', e=>{
   if(e.target && /INPUT|TEXTAREA|SELECT/.test(e.target.tagName)) return;
   if(e.code==='Space'){ e.preventDefault(); togglePlay(); }

@@ -104,6 +104,8 @@ public class PlaybackService extends Service {
     private final Object prefetchLock = new Object();
     private int prefetchFailStreak = 0;
     private static final int PREFETCH_FAIL_LIMIT = 5;
+    private static final long NET_FAIL_COOLDOWN_MS = 5000L;
+    private long lastNetFailToastAt = 0L;
     private final Handler main = new Handler(Looper.getMainLooper());
 
     private MediaPlayer player;
@@ -762,9 +764,30 @@ public class PlaybackService extends Service {
         main.post(() -> { for (Callback cb : callbacks) cb.onBadChanged(); });
     }
 
-    /** 预加载失败：永久错误立即标注，连续 5 首不同歌曲失败才提示一次；返回是否继续顺延。 */
+    private static boolean isConnectionFailure(String reason) {
+        if (reason == null) return false;
+        String r = reason.toLowerCase();
+        return r.contains("unable to resolve host") || r.contains("failed to connect")
+                || r.contains("connection refused") || r.contains("timed out")
+                || r.contains("timeout") || r.contains("network is unreachable")
+                || r.contains("socket");
+    }
+
+    /** 预加载失败：永久错误立即标注；网络/DNS 故障合并为一次连接异常，不按歌曲数累计。 */
     private boolean onPrefetchFailure(Song s, String reason, boolean permanent) {
         if (permanent) markBadOnAgent(s, reason);
+        if (isConnectionFailure(reason)) {
+            long now = System.currentTimeMillis();
+            boolean notify;
+            synchronized (prefetchLock) {
+                notify = now - lastNetFailToastAt >= NET_FAIL_COOLDOWN_MS;
+                if (notify) lastNetFailToastAt = now;
+                prefetchFailStreak = 0;
+            }
+            Api.log("prefetch network fail: " + s.name + " · " + reason + (notify ? " · toast" : ""));
+            if (notify) notifyError("网络连接异常，暂时无法加载歌曲");
+            return false;
+        }
         boolean reached;
         synchronized (prefetchLock) {
             prefetchFailStreak++;
@@ -1160,6 +1183,10 @@ public class PlaybackService extends Service {
 
     /** HEAD 预检在线音频是否可播，返回原因与错误分类；本地歌曲直接返回无错误。 */
     private PrecheckResult precheckAudio(Song s, String url) {
+        return precheckAudio(s, url, true);
+    }
+
+    private PrecheckResult precheckAudio(Song s, String url, boolean allowRetry) {
         PrecheckResult r = new PrecheckResult();
         if (s.isLocal()) return r;
         try (Response resp = Api.clientForSave(this).newCall(
@@ -1174,6 +1201,9 @@ public class PlaybackService extends Service {
                 r.connectionError = resp.code() >= 500 && !r.cacheError;
             }
         } catch (Exception e) {
+            if (allowRetry && Api.refreshHost(this, e)) {
+                return precheckAudio(s, streamUrl(s), false);
+            }
             r.reason = "无法连接音频源: " + e.getMessage();
             r.connectionError = true;
         }
@@ -1249,6 +1279,7 @@ public class PlaybackService extends Service {
         } catch (Exception e) {
             Api.log((s.isLocal() ? "local play failed: " : "stream play failed: ")
                     + url + " · " + e.getClass().getSimpleName() + " · " + e.getMessage());
+            if (!s.isLocal()) Api.refreshHost(this, e);
             // 流建立失败多为网络/MediaPlayer 状态异常，不能当作歌曲不可播放永久拉黑
             consecutiveSetupFails++;
             if (consecutiveSetupFails >= 3) {
@@ -1675,6 +1706,7 @@ public class PlaybackService extends Service {
             np.prepareAsync();
         } catch (Exception e) {
             Api.log("gapless preload failed: " + e.getMessage());
+            if (!s.isLocal()) Api.refreshHost(this, e);
             try { np.release(); } catch (Exception ignored) {}
         }
     }

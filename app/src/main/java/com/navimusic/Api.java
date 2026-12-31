@@ -7,10 +7,13 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.IOException;
+import java.net.InetAddress;
+import java.net.URI;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
+import java.util.regex.Pattern;
 
 import okhttp3.OkHttpClient;
 import okhttp3.Request;
@@ -19,9 +22,105 @@ import okhttp3.ResponseBody;
 
 public final class Api {
     private static final String TAG = "Api";
+    private static final Object DNS_LOCK = new Object();
+    private static final long DNS_REFRESH_MS = 60_000L;
+    private static String dnsHost = "";
+    private static String dnsIp = "";
+    private static long dnsAt = 0L;
     private static OkHttpClient client;
 
     private Api() {}
+
+    /** 仅对明文 HTTP 域名做 IP 缓存；IP 字面量、localhost 与 HTTPS 原样返回。 */
+    private static String domainHost(String base) {
+        try {
+            URI u = new URI(base);
+            if (!"http".equalsIgnoreCase(u.getScheme())) return "";
+            String h = u.getHost();
+            if (h == null || h.isEmpty() || "localhost".equalsIgnoreCase(h)) return "";
+            if (h.matches("[0-9]+\\.[0-9]+\\.[0-9]+\\.[0-9]+") || h.contains(":")) return "";
+            return h;
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
+    private static String resolveHost(String host) {
+        try {
+            return InetAddress.getByName(host).getHostAddress();
+        } catch (Exception e) {
+            Api.log("dns resolve failed: " + host + " · " + e.getMessage());
+            return "";
+        }
+    }
+
+    private static String replaceHost(String base, String host, String ip) {
+        return base.replaceFirst("(?i)://" + Pattern.quote(host), "://" + ip);
+    }
+
+    /** 返回把域名替换为缓存 IP 的 baseUrl；首次解析后复用 IP，动态域名定期后台刷新。 */
+    public static String resolvedBaseUrl(Context c) {
+        String base = Prefs.baseUrl(c);
+        if (base == null) return "";
+        base = base.trim();
+        if (!base.endsWith("/")) base += "/";
+        final String host = domainHost(base);
+        if (host.isEmpty()) return base;
+        String ip;
+        boolean needResolve;
+        long age;
+        synchronized (DNS_LOCK) {
+            if (!host.equals(dnsHost)) {
+                dnsHost = host;
+                dnsIp = "";
+                dnsAt = 0L;
+            }
+            ip = dnsIp;
+            age = System.currentTimeMillis() - dnsAt;
+            needResolve = ip.isEmpty();
+        }
+        if (needResolve) {
+            String fresh = resolveHost(host);
+            synchronized (DNS_LOCK) {
+                if (host.equals(dnsHost) && dnsIp.isEmpty() && !fresh.isEmpty()) {
+                    dnsIp = fresh;
+                    dnsAt = System.currentTimeMillis();
+                }
+                ip = dnsIp;
+            }
+            if (!ip.isEmpty()) Api.log("dns cached: " + host + " -> " + ip);
+        } else if (age >= DNS_REFRESH_MS) {
+            final String h = host;
+            new Thread(() -> {
+                String fresh = resolveHost(h);
+                if (!fresh.isEmpty()) synchronized (DNS_LOCK) {
+                    if (h.equals(dnsHost)) {
+                        dnsIp = fresh;
+                        dnsAt = System.currentTimeMillis();
+                    }
+                }
+            }, "dns-refresh").start();
+        }
+        return ip.isEmpty() ? base : replaceHost(base, host, ip);
+    }
+
+    /** 连接目标 IP 异常时清空旧解析并立即重新解析域名，供下一次请求使用。 */
+    public static boolean refreshHost(Context c, Throwable e) {
+        String base = Prefs.baseUrl(c);
+        final String host = domainHost(base == null ? "" : base.trim());
+        if (host.isEmpty()) return false;
+        String fresh = resolveHost(host);
+        synchronized (DNS_LOCK) {
+            if (host.equals(dnsHost) || dnsHost.isEmpty()) {
+                dnsHost = host;
+                dnsIp = fresh;
+                dnsAt = fresh.isEmpty() ? 0L : System.currentTimeMillis();
+            }
+        }
+        Api.log("dns refresh " + host + " -> " + (fresh.isEmpty() ? "failed" : fresh)
+                + (e == null ? "" : " · " + e.getMessage()));
+        return !fresh.isEmpty();
+    }
 
     private static synchronized OkHttpClient client(final Context c) {
         if (client == null) {
@@ -45,13 +144,13 @@ public final class Api {
     }
 
     public static String url(Context c, String path) {
-        String base = Prefs.baseUrl(c);
+        String base = resolvedBaseUrl(c);
         if (!base.endsWith("/")) base += "/";
         if (path.startsWith("/")) path = path.substring(1);
         return base + path;
     }
 
-    public static JSONObject getJson(Context c, String path, Map<String, String> params) throws Exception {
+    private static String jsonUrl(Context c, String path, Map<String, String> params) throws Exception {
         StringBuilder sb = new StringBuilder(url(c, path));
         sb.append(sb.indexOf("?") >= 0 ? "&" : "?").append("timestamp=").append(System.currentTimeMillis());
         if (params != null) {
@@ -62,7 +161,11 @@ public final class Api {
                 }
             }
         }
-        Request req = new Request.Builder().url(sb.toString()).get().build();
+        return sb.toString();
+    }
+
+    private static JSONObject getJsonOnce(Context c, String target) throws Exception {
+        Request req = new Request.Builder().url(target).get().build();
         try (Response resp = client(c).newCall(req).execute()) {
             ResponseBody body = resp.body();
             String text = body == null ? "" : body.string();
@@ -70,6 +173,20 @@ public final class Api {
                 throw new IOException("HTTP " + resp.code() + ": " + text);
             }
             return new JSONObject(text);
+        }
+    }
+
+    public static JSONObject getJson(Context c, String path, Map<String, String> params) throws Exception {
+        String target = jsonUrl(c, path, params);
+        try {
+            return getJsonOnce(c, target);
+        } catch (Exception e) {
+            String msg = e.getMessage();
+            if (e instanceof IOException && msg != null && msg.startsWith("HTTP ")) throw e;
+            if (refreshHost(c, e)) {
+                return getJsonOnce(c, jsonUrl(c, path, params));
+            }
+            throw e;
         }
     }
 
