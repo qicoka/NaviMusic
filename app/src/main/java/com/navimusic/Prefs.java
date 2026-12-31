@@ -71,13 +71,31 @@ public final class Prefs {
         sp(c).edit().putBoolean("wifi_only", v).apply();
     }
 
-    /** 无缝播放开关：预载下一首并跳过头尾静音/淡出。 */
-    public static boolean gapless(Context c) {
-        return sp(c).getBoolean("gapless", true);
+    /** 无缝播放三档：关闭（不裁剪、保留预载）/ 跳过空白（静音 trim）/ 跳过前奏尾奏（按歌词时间）。 */
+    public static final int GAPLESS_OFF = 0;
+    public static final int GAPLESS_TRIM = 1;
+    public static final int GAPLESS_LYRICS = 2;
+    public static final String[] GAPLESS_LABELS = {
+            "关闭", "跳过空白", "跳过前奏 尾奏（按歌词，无歌词则跳过空白）"
+    };
+
+    public static int gaplessMode(Context c) {
+        int v = sp(c).getInt("gapless_mode", -1);
+        if (v >= GAPLESS_OFF && v <= GAPLESS_LYRICS) return v;
+        // 兼容旧版布尔开关
+        return sp(c).getBoolean("gapless", true) ? GAPLESS_TRIM : GAPLESS_OFF;
     }
 
-    public static void gapless(Context c, boolean v) {
-        sp(c).edit().putBoolean("gapless", v).apply();
+    public static void gaplessMode(Context c, int v) {
+        sp(c).edit()
+                .putInt("gapless_mode", Math.max(GAPLESS_OFF, Math.min(GAPLESS_LYRICS, v)))
+                .putBoolean("gapless", v != GAPLESS_OFF)
+                .apply();
+    }
+
+    /** 是否启用头尾裁剪（不含「关闭」档）。 */
+    public static boolean gapless(Context c) {
+        return gaplessMode(c) != GAPLESS_OFF;
     }
 
     /** 车载蓝牙歌词：把当前歌词行写入 AVRCP TITLE 字段，供车机首行显示单行字幕。 */

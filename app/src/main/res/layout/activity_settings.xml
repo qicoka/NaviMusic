@@ -281,19 +281,44 @@
                 android:textColor="#6F8199"
                 android:textSize="12sp" />
 
-            <Switch
-                android:id="@+id/gaplessSwitch"
+            <TextView
                 android:layout_width="match_parent"
-                android:layout_height="56dp"
+                android:layout_height="wrap_content"
                 android:layout_marginTop="6dp"
-                android:text="@string/gapless"
-                android:textColor="@color/text_main"
-                android:textSize="15sp" />
+                android:text="无缝播放 / 头尾处理"
+                android:textColor="@color/text_dim"
+                android:textSize="14sp" />
+
+            <FrameLayout
+                android:layout_width="match_parent"
+                android:layout_height="48dp"
+                android:layout_marginTop="6dp">
+
+                <Spinner
+                    android:id="@+id/gaplessSpinner"
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:background="@drawable/bg_chip"
+                    android:popupBackground="#16212E" />
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="match_parent"
+                    android:layout_gravity="center_vertical|end"
+                    android:gravity="center"
+                    android:paddingLeft="12dp"
+                    android:paddingRight="20dp"
+                    android:clickable="false"
+                    android:text="▾"
+                    android:textColor="@color/text_dim"
+                    android:textSize="20sp" />
+            </FrameLayout>
 
             <TextView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:text="扫描并缓存本地 MP3 的头尾静音位置，提前预载下一首，跳过空白与淡出"
+                android:layout_marginTop="6dp"
+                android:text="三档均提前预载下一首；跳过空白按头尾静音位置裁剪，跳过前奏尾奏按首行歌词前 2 秒、末行歌词后 3 秒裁剪（无歌词时回退跳过空白）"
                 android:textColor="#6F8199"
                 android:textSize="12sp" />
 

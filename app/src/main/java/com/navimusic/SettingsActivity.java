@@ -19,7 +19,8 @@ import java.util.concurrent.Executors;
 public class SettingsActivity extends android.app.Activity {
     private EditText apiInput;
     private EditText tokenInput;
-    private Switch gaplessSwitch;
+    private Spinner gaplessSpinner;
+    private boolean gaplessReady = false;
     private Switch btLyricsSwitch;
     private Switch clockSwitch;
     private Spinner clockModeSpinner;
@@ -42,7 +43,7 @@ public class SettingsActivity extends android.app.Activity {
 
         apiInput = findViewById(R.id.apiInput);
         tokenInput = findViewById(R.id.tokenInput);
-        gaplessSwitch = findViewById(R.id.gaplessSwitch);
+        gaplessSpinner = findViewById(R.id.gaplessSpinner);
         btLyricsSwitch = findViewById(R.id.btLyricsSwitch);
         clockSwitch = findViewById(R.id.clockSwitch);
         clockModeSpinner = findViewById(R.id.clockModeSpinner);
@@ -59,7 +60,20 @@ public class SettingsActivity extends android.app.Activity {
 
         apiInput.setText(Prefs.baseUrl(this));
         tokenInput.setText(Prefs.token(this));
-        gaplessSwitch.setChecked(Prefs.gapless(this));
+        gaplessSpinner.setAdapter(new ArrayAdapter<>(this,
+                android.R.layout.simple_spinner_dropdown_item, Prefs.GAPLESS_LABELS));
+        gaplessSpinner.setSelection(Prefs.gaplessMode(this));
+        gaplessSpinner.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener() {
+            @Override public void onItemSelected(android.widget.AdapterView<?> parent, android.view.View view, int pos, long id) {
+                if (gaplessReady) {
+                    Prefs.gaplessMode(SettingsActivity.this, pos);
+                    startService(new Intent(SettingsActivity.this, PlaybackService.class).setAction("gapless_changed"));
+                    statusText.setText("设置已自动保存");
+                }
+            }
+            @Override public void onNothingSelected(android.widget.AdapterView<?> parent) {}
+        });
+        gaplessReady = true;
         btLyricsSwitch.setChecked(Prefs.btLyrics(this));
         clockSwitch.setChecked(Prefs.showClock(this));
         clockModeSpinner.setAdapter(new ArrayAdapter<>(this,
@@ -154,11 +168,6 @@ public class SettingsActivity extends android.app.Activity {
         };
         autoSave.setOnCheckedChangeListener(toggleWatcher);
         wifiOnly.setOnCheckedChangeListener(toggleWatcher);
-        gaplessSwitch.setOnCheckedChangeListener((btn, checked) -> {
-            Prefs.gapless(SettingsActivity.this, checked);
-            startService(new Intent(SettingsActivity.this, PlaybackService.class).setAction("gapless_changed"));
-            statusText.setText("设置已自动保存");
-        });
         btLyricsSwitch.setOnCheckedChangeListener((btn, checked) -> {
             Prefs.btLyrics(SettingsActivity.this, checked);
             startService(new Intent(SettingsActivity.this, PlaybackService.class).setAction("bt_lyrics_changed"));
@@ -251,7 +260,7 @@ public class SettingsActivity extends android.app.Activity {
         Prefs.token(this, tokenInput.getText().toString());
         Prefs.autoSave(this, autoSave.isChecked());
         Prefs.wifiOnly(this, wifiOnly.isChecked());
-        Prefs.gapless(this, gaplessSwitch.isChecked());
+        Prefs.gaplessMode(this, gaplessSpinner.getSelectedItemPosition());
         Prefs.btLyrics(this, btLyricsSwitch.isChecked());
         Prefs.showClock(this, clockSwitch.isChecked());
         Prefs.clock24(this, clockModeSpinner.getSelectedItemPosition() == 0);

@@ -81,6 +81,9 @@ public class PlaybackService extends Service {
     private static final int GAPLESS_CUT_LEAD_MS = 80;
     // 没有 trim 元数据时提前 2 秒切歌，不等 MP3 尾部的静音播完
     private static final int NO_TRIM_CUT_LEAD_MS = 2000;
+    // 「跳过前奏 尾奏」按歌词时间裁剪：首行歌词前 2 秒起播、末行歌词后 3 秒切歌
+    private static final int LYRIC_INTRO_LEAD_MS = 2000;
+    private static final int LYRIC_OUTRO_TAIL_MS = 3000;
 
     public interface Callback {
         void onSongChanged(Song song);
@@ -296,6 +299,12 @@ public class PlaybackService extends Service {
             notifyPlayState();
             Song s = current();
             if (s != null) {
+                if (trimEndMs > trimStartMs) {
+                    try {
+                        int dur = mp.getDuration();
+                        if (dur > 0 && trimEndMs > dur) trimEndMs = dur;
+                    } catch (Exception ignored) {}
+                }
                 maybeSaveLocal(s);
                 scheduleGapless(playGeneration, s);
             }
@@ -372,8 +381,27 @@ public class PlaybackService extends Service {
             if ("eq_changed".equals(intent.getAction())) applyEq();
             if ("sleep_changed".equals(intent.getAction())) sleepDeadline = Prefs.sleepDeadline(this);
             if ("gapless_changed".equals(intent.getAction())) {
-                if (Prefs.gapless(this)) scheduleGapless(playGeneration, current());
-                else cancelGapless();
+                cancelGapless();
+                final Song cur = current();
+                if (cur == null) {
+                    scheduleGapless(playGeneration, null);
+                } else {
+                    io.execute(() -> {
+                        int[] trim = trimFor(cur, streamUrl(cur));
+                        main.post(() -> {
+                            if (current() == null || !cur.id.equals(current().id)) return;
+                            trimStartMs = trim[0];
+                            trimEndMs = trim[1];
+                            if (Prefs.gaplessMode(PlaybackService.this) != Prefs.GAPLESS_OFF
+                                    && trimEndMs > trimStartMs && player != null
+                                    && player.getCurrentPosition() >= trimEndMs - GAPLESS_CUT_LEAD_MS) {
+                                next();
+                            } else {
+                                scheduleGapless(playGeneration, current());
+                            }
+                        });
+                    });
+                }
             }
             if ("bt_lyrics_changed".equals(intent.getAction())) {
                 lastBtTitle = "";
@@ -901,7 +929,7 @@ public class PlaybackService extends Service {
         if (mode == Prefs.MODE_SHUFFLE) rebuildShuffleOrder(index);
         // 播放模式改变时作废旧模式下已选好的预载歌曲，按新模式重新安排
         cancelGapless();
-        if (Prefs.gapless(this)) scheduleGapless(playGeneration, current());
+        scheduleGapless(playGeneration, current());
     }
 
     public void next() {
@@ -909,7 +937,7 @@ public class PlaybackService extends Service {
         if (target < 0) return;
         Song targetSong = target < queue.size() ? queue.get(target) : null;
         // 手动点下一曲时若目标与已就绪的无缝预载播放器一致，直接提升，省去重新建流与缓冲
-        if (Prefs.gapless(this) && nextPrepared && nextPlayer != null && nextSong != null
+        if (nextPrepared && nextPlayer != null && nextSong != null
                 && target == nextIndex && targetSong != null && nextSong.id.equals(targetSong.id)) {
             promoteNext(playGeneration);
             return;
@@ -1210,14 +1238,44 @@ public class PlaybackService extends Service {
         }
     }
 
-    /** 本地有 trim 直接用，没有则向 PC Agent 获取并缓存；PC 端尚未算好就先 pass，下次播放再取。 */
+    /** 按三档模式计算有效区间；静音 trim 与歌词 trim 分开算，互不覆盖。 */
     private int[] trimFor(Song s, String url) {
-        if (!Prefs.gapless(this) || s == null || s.id.isEmpty()) return new int[]{0, 0};
+        if (s == null || s.id.isEmpty()) return new int[]{0, 0};
+        int mode = Prefs.gaplessMode(this);
+        if (mode == Prefs.GAPLESS_OFF) return new int[]{0, 0};
+        if (mode == Prefs.GAPLESS_LYRICS) {
+            int[] lyric = lyricTrimFor(s);
+            if (lyric != null) return lyric;
+        }
         int[] cached = LocalMusic.readTrim(this, s);
         if (cached != null) return cached;
         fetchTrimFromAgent(s);
         cached = LocalMusic.readTrim(this, s);
         return cached != null ? cached : new int[]{0, 0};
+    }
+
+    /** 首行歌词前 2 秒、末行歌词后 3 秒；无有效歌词返回 null 以回退静音 trim。 */
+    private int[] lyricTrimFor(Song s) {
+        String text = LocalMusic.readLyrics(this, s);
+        if (text.isEmpty()) {
+            String serverId = LocalMusic.resolveSongId(this, s);
+            if (serverId.isEmpty()) return null;
+            try {
+                JSONObject o = Api.getJson(this, "car/lyric", params("id", serverId));
+                text = Api.string(o, "lrc.lyric");
+                if (text.isEmpty()) text = Api.string(o, "yrc.lyric");
+                if (!text.isEmpty()) LocalMusic.saveLyrics(this, s, text);
+            } catch (Exception e) {
+                Api.log("lyric trim fetch failed: " + e.getMessage());
+                return null;
+            }
+        }
+        if (text.isEmpty()) return null;
+        Lyrics parsed = Lyrics.parse(text);
+        if (parsed.size() == 0) return null;
+        int a = (int) Math.max(0, parsed.timeAt(0) - LYRIC_INTRO_LEAD_MS);
+        int b = (int) (parsed.timeAt(parsed.size() - 1) + LYRIC_OUTRO_TAIL_MS);
+        return b > a ? new int[]{a, b} : null;
     }
 
     /** 本地没有 trim 时从 PC 端取回并落盘，供本地优先播放直接使用。 */
@@ -1358,7 +1416,7 @@ public class PlaybackService extends Service {
     /** 按有效终点安排「预载下一首」和「切歌」两个定时任务。 */
     private void scheduleGapless(int gen, Song s) {
         cancelTimersOnly();
-        if (!Prefs.gapless(this) || !playing || player == null || s == null) return;
+        if (!playing || player == null || s == null) return;
         if (Prefs.playMode(this) == Prefs.MODE_SINGLE) return;
         int pos;
         int end;
@@ -1369,7 +1427,9 @@ public class PlaybackService extends Service {
             return;
         }
         if (end <= 0) return;
-        long cutLead = (trimEndMs > trimStartMs) ? GAPLESS_CUT_LEAD_MS : NO_TRIM_CUT_LEAD_MS;
+        int mode = Prefs.gaplessMode(this);
+        long cutLead = (mode == Prefs.GAPLESS_OFF) ? 0L
+                : ((trimEndMs > trimStartMs) ? GAPLESS_CUT_LEAD_MS : NO_TRIM_CUT_LEAD_MS);
         long remain = Math.max(0, end - pos - cutLead);
         // 起播 2 秒后即提前准备下一首；若距有效终点不足 6 秒则立即准备，保证手动切歌也能命中
         long preloadDelay = Math.min(2000L, Math.max(0, remain - GAPLESS_PRELOAD_LEAD_MS));
@@ -1437,7 +1497,11 @@ public class PlaybackService extends Service {
                 try { mp.release(); } catch (Exception ignored) {}
                 return;
             }
-            try { if (trim[0] > 0) mp.seekTo(trim[0]); } catch (Exception ignored) {}
+            try {
+                int dur = mp.getDuration();
+                if (dur > 0 && nextTrimEndMs > dur) nextTrimEndMs = dur;
+                if (trim[0] > 0 && (dur <= 0 || trim[0] < dur)) mp.seekTo(trim[0]);
+            } catch (Exception ignored) {}
             try { player.setNextMediaPlayer(mp); nextPrepared = true; } catch (Exception ignored) {}
             Api.log("gapless preloaded: " + s.name);
         });
@@ -1494,6 +1558,10 @@ public class PlaybackService extends Service {
         if (Prefs.playMode(this) == Prefs.MODE_SHUFFLE) advanceShuffle(index);
         trimStartMs = nextTrimStartMs;
         trimEndMs = nextTrimEndMs;
+        try {
+            int dur = np.getDuration();
+            if (dur > 0 && trimEndMs > dur) trimEndMs = dur;
+        } catch (Exception ignored) {}
         nextIndex = -1;
         nextTrimStartMs = 0;
         nextTrimEndMs = 0;

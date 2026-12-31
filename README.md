@@ -1,4 +1,4 @@
-# NaviMusic 1.54
+# NaviMusic 1.55
 
 车载极简音乐播放器，面向 Android 7.0（minSdk 24）及以上，配合手机支架与地图分屏使用。应用显示名与包名统一为 `NaviMusic` / `com.navimusic`，本地 PC 服务、缓存目录与数据库均以 `NaviMusic` 命名。
 
@@ -6,10 +6,11 @@ NaviMusic 由两部分组成：手机端 APK 只保存访问 Token、播放状�
 
 ## 版本与提交规则
 
-当前版本 `1.54`（`versionCode 55`）。此后每次代码修改，`versionName` 递增 `0.01`（如 `1.55`、`1.56`），`versionCode` 加 1，更新 APK 文件名 `NaviMusic-<版本>.apk`，然后提交并推送 GitHub，并在 Releases 发布对应 APK 附件，提交信息写明变更点。README 的版本记录同步更新。
+当前版本 `1.55`（`versionCode 56`）。此后每次代码修改，`versionName` 递增 `0.01`（如 `1.56`、`1.57`），`versionCode` 加 1，更新 APK 文件名 `NaviMusic-<版本>.apk`，然后提交并推送 GitHub，并在 Releases 发布对应 APK 附件，提交信息写明变更点。README 的版本记录同步更新。
 
 | 版本 | 说明 |
 |---|---|
+| 1.55 | 设置页「无缝播放 / 头尾处理」由开关改为三档下拉：**关闭**（不裁剪头尾、仍提前预载下一首，整首播完自然切歌）、**跳过空白**（沿用 PC/手机两端头尾静音 trim，无 trim 提前 2 秒切）、**跳过前奏 尾奏**（按首行歌词前 2 秒起播、末行歌词后 3 秒切歌，无有效歌词自动回退跳过空白）；三档均提前预载下一首并共享 AudioSession，歌词有效区间与静音 trim 分开计算互不覆盖，切换模式即时重算当前曲目有效区间，兼容旧版布尔开关配置 |
 | 1.54 | PC Agent 彻底脱离 AlgerMusicPlayer 桌面端：在 `upstream/` 内置本地网易云 API（NeteaseCloudMusicApi 4.34.1），Agent 启动自动拉起并看护（默认 `127.0.0.1:30500`，旧配置 `30489` 自动迁移）；移除桌面端 localStorage 明文 `MUSIC_U` 扫描与「未从桌面端读到 MUSIC_U」弹窗，登录改为 Agent 自身二维码登录并持久化本机 Cookie，GUI 改为「检查登录态 / 二维码登录」；APK 设置页测试连接文案由「桌面端已登录」改为「已登录」 |
 | 1.53 | 首页顶部空间收紧：搜索、喜欢、设置三个图标统一为 44dp（紧凑布局 38dp）并顶部对齐，音质标识仍位于设置图标下方；内容区顶部 padding 由 10dp 降至 6dp，时间行与进度条上边距归零，时间行与进度条整体上移约 24dp，歌词可视区相应增大 |
 | 1.52 | PC Agent 每日明细新增「标准 / 较高 / 极高 / 无损」四列，按请求发生时的音质统计 `/car/stream` 与 `/car/prefetch` 音频请求次数（`daily` 表自动迁移新增 `q_standard`/`q_higher`/`q_exhigh`/`q_lossless`，历史行补 0）；网页版顶栏设置图标下的音质标识改为可直接点击切换的下拉，与设置弹窗音质下拉双向同步，均通过 `/car/quality?level=` 联动 PC Agent 与 APK |
@@ -78,7 +79,7 @@ NaviMusic 由两部分组成：手机端 APK 只保存访问 Token、播放状�
 
 | 文件 | 作用 |
 |---|---|
-| `NaviMusic-1.54.apk` | 手机端安装包（版本 1.54，亦发布在 GitHub Releases） |
+| `NaviMusic-1.55.apk` | 手机端安装包（版本 1.55，亦发布在 GitHub Releases） |
 | `app/` | Android 工程源码（Java、布局、矢量图标、Manifest） |
 | `web/` | 网页版客户端静态文件（`index.html`、`app.js`、`style.css`），浏览器直连 PC Agent `/car/*` |
 | `NaviMusic_agent.py` | PC 端常驻 Agent，监听 `*:30488`，提供 `/car/*`、30 天流量 GUI、不可播放列表与重检 |
@@ -119,7 +120,7 @@ GUI 包含近 30 天每日流量图（云端流量与 PC 缓存流量并列双�
 
 ### 4. 手机安装与设置
 
-从 GitHub Releases 下载 `NaviMusic-1.54.apk`（或使用本仓库同名文件）安装，包名 `com.navimusic`。首次安装若提示 `INSTALL_FAILED_USER_RESTRICTED`，在小米手机「设置 → 开发者选项 → USB 安装（通过 USB 安装应用）」开启并在弹窗点允许；其他品牌需允许「安装未知应用」。
+从 GitHub Releases 下载 `NaviMusic-1.55.apk`（或使用本仓库同名文件）安装，包名 `com.navimusic`。首次安装若提示 `INSTALL_FAILED_USER_RESTRICTED`，在小米手机「设置 → 开发者选项 → USB 安装（通过 USB 安装应用）」开启并在弹窗点允许；其他品牌需允许「安装未知应用」。
 
 打开 NaviMusic → 右上角齿轮进入设置：
 
@@ -129,7 +130,7 @@ GUI 包含近 30 天每日流量图（云端流量与 PC 缓存流量并列双�
 - 音质：标准 128k MP3 / 较高 192k MP3（默认）/ 极高 320k MP3 / 无损 FLAC，切换后同步 PC Agent 与手机端；两端按 `<quality>` 分目录缓存，无损单曲约 30–95MB，切换后对新播放歌曲生效，正在播放的歌曲不中断
 - EQ：9 组预设（默认「手机外放 · 清晰（推荐）」，另有车载路噪补偿、人声清晰、流行、摇滚、电子、柔和夜间、关闭），按设备实际 Equalizer 频段自动映射
 - 「定时停止播放」：开关 + 1–180 分钟滑动条，开启后按绝对时间倒计时，到时自动暂停并提示「定时停止：已暂停播放」；重启 App 后定时仍有效
-- 「无缝播放（跳过头尾空白并预载下一首）」：开启后首次播放本地 MP3 时扫描头尾静音并缓存到 `files/trim`，切歌提前预载下一首；关闭即恢复原播放方式
+- 「无缝播放 / 头尾处理」：三档可选「关闭」（不裁剪、整首播完，仍提前预载下一首）、「跳过空白」（按 PC/手机两端头尾静音 trim 裁剪，缓存于 `files/trim`，无 trim 提前 2 秒切）、「跳过前奏 尾奏」（按首行歌词前 2 秒、末行歌词后 3 秒裁剪，无歌词自动回退跳过空白）；三档均提前预载下一首，切换后立即对当前曲目生效
 - 「播放后保存到本地」「仅 Wi-Fi 下载」等修改后即自动保存，无需再点保存按钮
 
 要让 AI 协助部署时，可直接说：「按仓库 README 帮我部署 NaviMusic，我手机是 <型号/Android 版本>，电脑 IP 是 <IP>，域名是 <域名>，帮我检查 Agent、端口转发、APK 设置与连接测试。」
