@@ -23,7 +23,13 @@ import okhttp3.ResponseBody;
 public final class Api {
     private static final String TAG = "Api";
     private static final Object DNS_LOCK = new Object();
+    private static final Object REFRESH_LOCK = new Object();
     private static final long DNS_REFRESH_MS = 60_000L;
+    private static final String DOH_URL = "https://dns.alidns.com/resolve";
+    private static final OkHttpClient DOH_CLIENT = new OkHttpClient.Builder()
+            .connectTimeout(5, TimeUnit.SECONDS)
+            .readTimeout(5, TimeUnit.SECONDS)
+            .build();
     private static String dnsHost = "";
     private static String dnsIp = "";
     private static long dnsAt = 0L;
@@ -45,7 +51,34 @@ public final class Api {
         }
     }
 
+    /** 阿里 DoH 直取最新 A 记录，绕开手机系统 DNS 缓存；与网页版 /web 的解析源保持一致。 */
+    private static String resolveDoH(String host) {
+        try {
+            Request req = new Request.Builder()
+                    .url(DOH_URL + "?name=" + host + "&type=A")
+                    .header("Cache-Control", "no-cache")
+                    .get().build();
+            try (Response resp = DOH_CLIENT.newCall(req).execute()) {
+                if (!resp.isSuccessful() || resp.body() == null) return "";
+                JSONObject d = new JSONObject(resp.body().string());
+                JSONArray ans = d.optJSONArray("Answer");
+                if (ans == null) return "";
+                for (int i = 0; i < ans.length(); i++) {
+                    JSONObject a = ans.optJSONObject(i);
+                    if (a == null || a.optInt("type") != 1) continue;
+                    String data = a.optString("data", "");
+                    if (data.matches("[0-9]+\\.[0-9]+\\.[0-9]+\\.[0-9]+")) return data;
+                }
+            }
+        } catch (Exception e) {
+            Api.log("dns doh failed: " + host + " · " + e.getMessage());
+        }
+        return "";
+    }
+
     private static String resolveHost(String host) {
+        String ip = resolveDoH(host);
+        if (!ip.isEmpty()) return ip;
         try {
             return InetAddress.getByName(host).getHostAddress();
         } catch (Exception e) {
@@ -90,36 +123,36 @@ public final class Api {
             }
             if (!ip.isEmpty()) Api.log("dns cached: " + host + " -> " + ip);
         } else if (age >= DNS_REFRESH_MS) {
-            final String h = host;
-            new Thread(() -> {
-                String fresh = resolveHost(h);
-                if (!fresh.isEmpty()) synchronized (DNS_LOCK) {
-                    if (h.equals(dnsHost)) {
-                        dnsIp = fresh;
-                        dnsAt = System.currentTimeMillis();
-                    }
-                }
-            }, "dns-refresh").start();
+            new Thread(() -> refreshHost(c, null), "dns-refresh").start();
         }
         return ip.isEmpty() ? base : replaceHost(base, host, ip);
     }
 
-    /** 连接目标 IP 异常时清空旧解析并立即重新解析域名，供下一次请求使用。 */
+    public static String currentIp() {
+        synchronized (DNS_LOCK) { return dnsIp; }
+    }
+
+    /** 连接目标 IP 异常时经 DoH 立即重新解析域名；并发调用合并为一次刷新，避免旧结果覆盖新 IP。 */
     public static boolean refreshHost(Context c, Throwable e) {
         String base = Prefs.baseUrl(c);
         final String host = domainHost(base == null ? "" : base.trim());
         if (host.isEmpty()) return false;
-        String fresh = resolveHost(host);
-        synchronized (DNS_LOCK) {
-            if (host.equals(dnsHost) || dnsHost.isEmpty()) {
-                dnsHost = host;
-                dnsIp = fresh;
-                dnsAt = fresh.isEmpty() ? 0L : System.currentTimeMillis();
+        synchronized (REFRESH_LOCK) {
+            String before = currentIp();
+            String fresh = resolveHost(host);
+            synchronized (DNS_LOCK) {
+                if (host.equals(dnsHost) || dnsHost.isEmpty()) {
+                    dnsHost = host;
+                    dnsIp = fresh;
+                    dnsAt = fresh.isEmpty() ? 0L : System.currentTimeMillis();
+                }
             }
+            boolean changed = !fresh.isEmpty() && !fresh.equals(before);
+            Api.log("dns refresh " + host + " -> " + (fresh.isEmpty() ? "failed" : fresh)
+                    + (changed ? " · ip changed" : "")
+                    + (e == null ? "" : " · " + e.getMessage()));
+            return !fresh.isEmpty();
         }
-        Api.log("dns refresh " + host + " -> " + (fresh.isEmpty() ? "failed" : fresh)
-                + (e == null ? "" : " · " + e.getMessage()));
-        return !fresh.isEmpty();
     }
 
     private static synchronized OkHttpClient client(final Context c) {

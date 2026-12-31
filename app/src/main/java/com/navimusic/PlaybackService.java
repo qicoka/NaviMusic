@@ -266,6 +266,7 @@ public class PlaybackService extends Service {
     private int pendingSeek = 0;
     private int playGeneration = 0;
     private int activePlaybackGen = 0;
+    private int ipSwitchRetries = 0;
     private long lastErrorToast = 0L;
     private int skipStreak = 0;
     private int serverFailStreak = 0;
@@ -1100,6 +1101,7 @@ public class PlaybackService extends Service {
         }
         final Song s = selected;
         final int gen = ++playGeneration;
+        ipSwitchRetries = 0;
         liked = false;
         initLocalSavePercent(s);
         lyrics = Lyrics.empty();
@@ -1216,6 +1218,22 @@ public class PlaybackService extends Service {
             if (gen != playGeneration) return;
             Song cur = current();
             if (cur == null || !s.id.equals(cur.id)) return;
+            int pos = 0;
+            try { pos = player.getCurrentPosition(); } catch (Exception ignored) {}
+            // 播放中途域名 IP 变化时立即用新 IP 续播当前曲，不等下一次切歌才恢复
+            if (!s.isLocal() && ipSwitchRetries < 2) {
+                String before = Api.currentIp();
+                boolean refreshed = Api.refreshHost(this, null);
+                if (refreshed && !before.isEmpty() && !before.equals(Api.currentIp())) {
+                    ipSwitchRetries++;
+                    Api.log("watchdog ip changed -> retry " + Api.currentIp() + " at " + pos + "ms");
+                    cancelGapless();
+                    cancelWatchdog();
+                    try { player.reset(); } catch (Exception ignored) {}
+                    startPlayback(gen, s, streamUrl(s), pos);
+                    return;
+                }
+            }
             cancelGapless();
             try { player.reset(); } catch (Exception ignored) {}
             handlePlaybackFailure(gen, s, (timeoutMs / 1000) + " 秒无响应", false, !s.isLocal());
@@ -1268,6 +1286,8 @@ public class PlaybackService extends Service {
             return;
         }
         PrecheckResult pc = precheckAudio(s, url);
+        // HEAD 预检内部可能因连接异常刷新过域名 IP，建流必须使用刷新后的最新 URL
+        final String freshUrl = streamUrl(s);
         final String err = pc.reason;
         final boolean isAuthError = pc.authError;
         final boolean isConnectionError = pc.connectionError;
@@ -1283,7 +1303,7 @@ public class PlaybackService extends Service {
                 return;
             }
             onServerOk();
-            startPlayback(gen, s, url, seekMs);
+            startPlayback(gen, s, freshUrl, seekMs);
         });
     }
 
@@ -1328,7 +1348,17 @@ public class PlaybackService extends Service {
         } catch (Exception e) {
             Api.log((s.isLocal() ? "local play failed: " : "stream play failed: ")
                     + url + " · " + e.getClass().getSimpleName() + " · " + e.getMessage());
-            if (!s.isLocal()) Api.refreshHost(this, e);
+            if (!s.isLocal()) {
+                String before = Api.currentIp();
+                boolean refreshed = Api.refreshHost(this, e);
+                if (refreshed && !before.isEmpty() && !before.equals(Api.currentIp())
+                        && ipSwitchRetries < 2) {
+                    ipSwitchRetries++;
+                    Api.log("stream play retry with new ip: " + Api.currentIp());
+                    startPlayback(gen, s, streamUrl(s), seekMs);
+                    return;
+                }
+            }
             // 流建立失败多为网络/MediaPlayer 状态异常，不能当作歌曲不可播放永久拉黑
             consecutiveSetupFails++;
             if (consecutiveSetupFails >= 3) {
@@ -1816,11 +1846,13 @@ public class PlaybackService extends Service {
                     if (!onPrefetchFailure(s, pc.reason, permanent)) return;
                     continue;
                 }
+                // HEAD 预检可能刚刷新过 IP，trim 查询与第二个 MediaPlayer 都必须用新 URL
+                final String freshUrl = streamUrl(s);
                 resetPrefetchFailStreak();
-                final int[] trim = trimFor(s, url);
+                final int[] trim = trimFor(s, freshUrl);
                 main.post(() -> {
                     if (gen == playGeneration && playing && player != null) {
-                        prepareNextPlayer(gen, idx, s, url, trim);
+                        prepareNextPlayer(gen, idx, s, freshUrl, trim);
                     }
                 });
                 return;
@@ -1871,6 +1903,17 @@ public class PlaybackService extends Service {
                 cancelCrossfade();
                 releaseNextPlayerOnly();
                 restoreFadedVolume();
+                if (!s.isLocal()) {
+                    String before = Api.currentIp();
+                    boolean refreshed = Api.refreshHost(this, null);
+                    if (refreshed && !before.isEmpty() && !before.equals(Api.currentIp())
+                            && ipSwitchRetries < 2) {
+                        ipSwitchRetries++;
+                        Api.log("gapless preload retry with new ip: " + Api.currentIp());
+                        prepareNextPlayer(gen, idx, s, streamUrl(s), trim);
+                        return true;
+                    }
+                }
                 scheduleGapless(gen, current());
             } else {
                 handlePlaybackFailure(gen, s, "播放异常（" + what + "/" + extra + "）", false);
@@ -1889,8 +1932,17 @@ public class PlaybackService extends Service {
             np.prepareAsync();
         } catch (Exception e) {
             Api.log("gapless preload failed: " + e.getMessage());
-            if (!s.isLocal()) Api.refreshHost(this, e);
             try { np.release(); } catch (Exception ignored) {}
+            if (!s.isLocal()) {
+                String before = Api.currentIp();
+                boolean refreshed = Api.refreshHost(this, e);
+                if (refreshed && !before.isEmpty() && !before.equals(Api.currentIp())
+                        && ipSwitchRetries < 2) {
+                    ipSwitchRetries++;
+                    Api.log("gapless preload retry with new ip: " + Api.currentIp());
+                    prepareNextPlayer(gen, idx, s, streamUrl(s), trim);
+                }
+            }
         }
     }
 
