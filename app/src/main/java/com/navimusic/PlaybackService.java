@@ -167,6 +167,8 @@ public class PlaybackService extends Service {
     private float masterVolume = 1f;
     private Runnable crossfadeTimer = null;
     private Runnable fadeStartTimer = null;
+    private Runnable prewarmTimer = null;
+    private long cutDeadlineAt = 0L;
     private final Runnable fadeVolumeTick = new Runnable() {
         @Override public void run() {
             if (!crossfadeRunning) return;
@@ -183,6 +185,13 @@ public class PlaybackService extends Service {
                 if (now >= fadeInEndAt) fadeInActive = false;
             }
             if (now >= cutAt) {
+                // 接棒播放器尚未真正出声时短暂延后释放旧歌，最多 600ms，避免自动切歌出现空档
+                if (uiSwitchedToNext && nextPlayer != null && !nextPlayer.isPlaying() && now < cutDeadlineAt) {
+                    main.postDelayed(this, 40);
+                    return;
+                }
+                Api.log("cut reached: npPlaying=" + (nextPlayer != null && nextPlayer.isPlaying())
+                        + " · late=" + Math.max(0L, now - cutAt) + "ms");
                 crossfadeRunning = false;
                 fadeOutActive = false;
                 fadeInActive = false;
@@ -1515,6 +1524,10 @@ public class PlaybackService extends Service {
             main.removeCallbacks(fadeStartTimer);
             fadeStartTimer = null;
         }
+        if (prewarmTimer != null) {
+            main.removeCallbacks(prewarmTimer);
+            prewarmTimer = null;
+        }
         cancelCrossfade();
     }
 
@@ -1615,11 +1628,29 @@ public class PlaybackService extends Service {
         }
         long now = SystemClock.uptimeMillis();
         cutAt = now + remain;
+        cutDeadlineAt = cutAt + 600L;
         fadeOutStartAt = cutAt - outMs;
         fadeOutEndAt = cutAt;
         fadeInStartAt = cutAt - overlapMs;
         fadeInEndAt = cutAt;
         crossfadeRunning = true;
+        if (overlapMs > 0) {
+            // 重叠起点前 300ms 以 0 音量提前起播预热解码/缓冲，不推进可感知的歌词进度
+            final long prewarmDelay = Math.max(0L, fadeInStartAt - now - 300L);
+            prewarmTimer = () -> {
+                prewarmTimer = null;
+                if (gen != playGeneration || !playing || player == null) return;
+                if (nextPlayer == null || !nextPrepared || nextPlayer.isPlaying()) return;
+                setPlayerVolume(nextPlayer, 0f);
+                try {
+                    nextPlayer.start();
+                    Api.log("crossfade prewarm: start 0-volume " + (cutAt - SystemClock.uptimeMillis()) + "ms before cut");
+                } catch (Exception e) {
+                    Api.log("crossfade prewarm failed: " + e.getMessage());
+                }
+            };
+            main.postDelayed(prewarmTimer, prewarmDelay);
+        }
         fadeStartTimer = () -> {
             fadeStartTimer = null;
             if (gen != playGeneration || !playing || player == null) return;
@@ -1658,11 +1689,13 @@ public class PlaybackService extends Service {
         if (fades[2] <= 0) return;
         cancelFadeIn();
         setPlayerVolume(nextPlayer, 0f);
-        try {
-            nextPlayer.start();
-        } catch (Exception e) {
-            Api.log("crossfade start failed: " + e.getMessage());
-            return;
+        if (!nextPlayer.isPlaying()) {
+            try {
+                nextPlayer.start();
+            } catch (Exception e) {
+                Api.log("crossfade start failed: " + e.getMessage());
+                return;
+            }
         }
         fadeInActive = true;
         fadeInStartAt = SystemClock.uptimeMillis();
@@ -1791,6 +1824,17 @@ public class PlaybackService extends Service {
         boolean alreadyShown = uiSwitchedToNext;
         uiSwitchedToNext = false;
         cancelTimersOnly();
+        // 先让接棒播放器出声再释放旧播放器，杜绝释放瞬间的无声空档
+        boolean fadeInOnly = Prefs.fadeInSec(this) > 0 && Prefs.fadeOutSec(this) == 0;
+        setPlayerVolume(np, fadeInOnly ? 0f : 1f);
+        if (!np.isPlaying()) {
+            try {
+                np.start();
+            } catch (Exception e) {
+                handlePlaybackFailure(gen, s, "无缝切换失败: " + e.getMessage(), false, !s.isLocal());
+                return;
+            }
+        }
         MediaPlayer old = player;
         old.setOnPreparedListener(null);
         old.setOnCompletionListener(null);
@@ -1818,22 +1862,8 @@ public class PlaybackService extends Service {
         skipStreak = 0;
         cancelWatchdog();
         if (badIds.remove(s.id)) unmarkBadOnAgent(s);
-        if (!np.isPlaying()) {
-            try {
-                np.start();
-            } catch (Exception e) {
-                handlePlaybackFailure(gen, s, "无缝切换失败: " + e.getMessage(), false, !s.isLocal());
-                return;
-            }
-        }
         if (!duckedByFocus) masterVolume = 1f;
-        boolean fadeInOnly = Prefs.fadeInSec(this) > 0 && Prefs.fadeOutSec(this) == 0;
-        if (fadeInOnly) {
-            setPlayerVolume(np, 0f);
-            startFadeIn();
-        } else {
-            setPlayerVolume(np, 1f);
-        }
+        if (fadeInOnly) startFadeIn();
         playing = true;
         liked = false;
         initLocalSavePercent(s);
