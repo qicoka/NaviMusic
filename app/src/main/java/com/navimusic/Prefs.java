@@ -98,6 +98,23 @@ public final class Prefs {
         return gaplessMode(c) != GAPLESS_OFF;
     }
 
+    /** 头尾淡出淡进（交叉淡化）：当前歌尾部淡出秒数、下一首开头淡进秒数，0–10 秒，默认各 3 秒。 */
+    public static int fadeOutSec(Context c) {
+        return Math.max(0, Math.min(10, sp(c).getInt("fade_out_sec", 3)));
+    }
+
+    public static void fadeOutSec(Context c, int v) {
+        sp(c).edit().putInt("fade_out_sec", Math.max(0, Math.min(10, v))).apply();
+    }
+
+    public static int fadeInSec(Context c) {
+        return Math.max(0, Math.min(10, sp(c).getInt("fade_in_sec", 3)));
+    }
+
+    public static void fadeInSec(Context c, int v) {
+        sp(c).edit().putInt("fade_in_sec", Math.max(0, Math.min(10, v))).apply();
+    }
+
     /** 车载蓝牙歌词：把当前歌词行写入 AVRCP TITLE 字段，供车机首行显示单行字幕。 */
     public static boolean btLyrics(Context c) {
         return sp(c).getBoolean("bt_lyrics", true);

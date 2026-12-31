@@ -322,6 +322,59 @@
                 android:textColor="#6F8199"
                 android:textSize="12sp" />
 
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="10dp"
+                android:text="头尾淡出淡进（交叉淡化）"
+                android:textColor="@color/text_dim"
+                android:textSize="14sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/fadeOutValue"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:text="当前歌曲尾部淡出：3 秒"
+                android:textColor="@color/text_main"
+                android:textSize="14sp" />
+
+            <SeekBar
+                android:id="@+id/fadeOutSeek"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:max="10"
+                android:progress="3"
+                android:progressTint="@color/amber"
+                android:thumbTint="@color/amber" />
+
+            <TextView
+                android:id="@+id/fadeInValue"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:text="下一首开头淡进：3 秒"
+                android:textColor="@color/text_main"
+                android:textSize="14sp" />
+
+            <SeekBar
+                android:id="@+id/fadeInSeek"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:max="10"
+                android:progress="3"
+                android:progressTint="@color/amber"
+                android:thumbTint="@color/amber" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="2dp"
+                android:text="两端均大于 0 时重叠交叉播放，淡出与淡进都在切歌点完成；任一端为 0 秒则改为顺序淡出或淡入，对三档均生效"
+                android:textColor="#6F8199"
+                android:textSize="12sp" />
+
             <Switch
                 android:id="@+id/btLyricsSwitch"
                 android:layout_width="match_parent"

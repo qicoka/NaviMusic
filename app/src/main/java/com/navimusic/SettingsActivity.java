@@ -21,6 +21,10 @@ public class SettingsActivity extends android.app.Activity {
     private EditText tokenInput;
     private Spinner gaplessSpinner;
     private boolean gaplessReady = false;
+    private SeekBar fadeOutSeek;
+    private SeekBar fadeInSeek;
+    private TextView fadeOutValue;
+    private TextView fadeInValue;
     private Switch btLyricsSwitch;
     private Switch clockSwitch;
     private Spinner clockModeSpinner;
@@ -44,6 +48,10 @@ public class SettingsActivity extends android.app.Activity {
         apiInput = findViewById(R.id.apiInput);
         tokenInput = findViewById(R.id.tokenInput);
         gaplessSpinner = findViewById(R.id.gaplessSpinner);
+        fadeOutSeek = findViewById(R.id.fadeOutSeek);
+        fadeInSeek = findViewById(R.id.fadeInSeek);
+        fadeOutValue = findViewById(R.id.fadeOutValue);
+        fadeInValue = findViewById(R.id.fadeInValue);
         btLyricsSwitch = findViewById(R.id.btLyricsSwitch);
         clockSwitch = findViewById(R.id.clockSwitch);
         clockModeSpinner = findViewById(R.id.clockModeSpinner);
@@ -74,6 +82,25 @@ public class SettingsActivity extends android.app.Activity {
             @Override public void onNothingSelected(android.widget.AdapterView<?> parent) {}
         });
         gaplessReady = true;
+
+        fadeOutSeek.setProgress(Prefs.fadeOutSec(this));
+        fadeInSeek.setProgress(Prefs.fadeInSec(this));
+        updateFadeLabels();
+        SeekBar.OnSeekBarChangeListener fadeWatcher = new SeekBar.OnSeekBarChangeListener() {
+            @Override public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
+                if (!fromUser) return;
+                if (seekBar == fadeOutSeek) Prefs.fadeOutSec(SettingsActivity.this, progress);
+                else Prefs.fadeInSec(SettingsActivity.this, progress);
+                updateFadeLabels();
+            }
+            @Override public void onStartTrackingTouch(SeekBar seekBar) {}
+            @Override public void onStopTrackingTouch(SeekBar seekBar) {
+                startService(new Intent(SettingsActivity.this, PlaybackService.class).setAction("gapless_changed"));
+                statusText.setText("设置已自动保存");
+            }
+        };
+        fadeOutSeek.setOnSeekBarChangeListener(fadeWatcher);
+        fadeInSeek.setOnSeekBarChangeListener(fadeWatcher);
         btLyricsSwitch.setChecked(Prefs.btLyrics(this));
         clockSwitch.setChecked(Prefs.showClock(this));
         clockModeSpinner.setAdapter(new ArrayAdapter<>(this,
@@ -240,6 +267,11 @@ public class SettingsActivity extends android.app.Activity {
         }
     }
 
+    private void updateFadeLabels() {
+        fadeOutValue.setText("当前歌曲尾部淡出：" + fadeOutSeek.getProgress() + " 秒");
+        fadeInValue.setText("下一首开头淡进：" + fadeInSeek.getProgress() + " 秒");
+    }
+
     private void updateSleepLabel() {
         int minutes = Prefs.sleepMinutes(this);
         if (!sleepSwitch.isChecked()) {
@@ -261,6 +293,8 @@ public class SettingsActivity extends android.app.Activity {
         Prefs.autoSave(this, autoSave.isChecked());
         Prefs.wifiOnly(this, wifiOnly.isChecked());
         Prefs.gaplessMode(this, gaplessSpinner.getSelectedItemPosition());
+        Prefs.fadeOutSec(this, fadeOutSeek.getProgress());
+        Prefs.fadeInSec(this, fadeInSeek.getProgress());
         Prefs.btLyrics(this, btLyricsSwitch.isChecked());
         Prefs.showClock(this, clockSwitch.isChecked());
         Prefs.clock24(this, clockModeSpinner.getSelectedItemPosition() == 0);
