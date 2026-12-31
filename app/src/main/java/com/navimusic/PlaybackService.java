@@ -153,38 +153,44 @@ public class PlaybackService extends Service {
             else main.postDelayed(this, 40);
         }
     };
-    // 头尾交叉淡化：在切歌点前提前起播下一首，两播放器独立渐变音量，到切歌点同时完成
+    // 头尾淡出淡进：以切歌点为唯一终点，一路线性淡出到 0、一路线性淡入到 1 后才切歌，杜绝音量跳变爆音
     private static final long MAX_OVERLAP_MS = 2000L;
     private boolean crossfadeRunning = false;
     private boolean uiSwitchedToNext = false;
-    private long crossfadeStart = 0L;
-    private long crossfadeEndAt = 0L;
-    private long crossfadeTotalMs = 0L;
-    private long crossfadeOutMs = 0L;
-    private long crossfadeInMs = 0L;
+    private boolean fadeOutActive = false;
+    private boolean fadeInActive = false;
+    private long fadeOutStartAt = 0L;
+    private long fadeOutEndAt = 0L;
+    private long fadeInStartAt = 0L;
+    private long fadeInEndAt = 0L;
+    private long cutAt = 0L;
     private float masterVolume = 1f;
     private Runnable crossfadeTimer = null;
-    private final Runnable crossfadeTick = new Runnable() {
+    private Runnable fadeStartTimer = null;
+    private final Runnable fadeVolumeTick = new Runnable() {
         @Override public void run() {
             if (!crossfadeRunning) return;
             long now = SystemClock.uptimeMillis();
-            long elapsed = Math.max(0L, now - crossfadeStart);
-            // 等功率曲线（cos / sin）：两路叠加时总响度近似恒定，避免线性相加发浑
-            float pOut = crossfadeOutMs > 0
-                    ? clamp01(1f - (float) (elapsed - (crossfadeTotalMs - crossfadeOutMs)) / crossfadeOutMs) : 0f;
-            float pIn = crossfadeInMs > 0
-                    ? clamp01((float) (elapsed - (crossfadeTotalMs - crossfadeInMs)) / crossfadeInMs) : 1f;
-            float vOut = (float) Math.cos(pOut * Math.PI / 2f);
-            float vIn = (float) Math.sin(pIn * Math.PI / 2f);
-            if (nextPlayer == null) vIn = 1f;
-            setPlayerVolume(player, vOut * masterVolume);
-            setPlayerVolume(nextPlayer, vIn * masterVolume);
-            if (now >= crossfadeEndAt) {
-                crossfadeRunning = false;
-                promoteNext(playGeneration);
-            } else {
-                main.postDelayed(this, 40);
+            if (fadeOutActive) {
+                float p = clamp01((float) (now - fadeOutStartAt) / Math.max(1L, fadeOutEndAt - fadeOutStartAt));
+                setPlayerVolume(player, (1f - p) * masterVolume);
+                if (now >= fadeOutEndAt) fadeOutActive = false;
             }
+            if (fadeInActive) {
+                float p = clamp01((float) (now - fadeInStartAt) / Math.max(1L, fadeInEndAt - fadeInStartAt));
+                MediaPlayer mp = uiSwitchedToNext && nextPlayer != null ? nextPlayer : player;
+                setPlayerVolume(mp, p * masterVolume);
+                if (now >= fadeInEndAt) fadeInActive = false;
+            }
+            if (now >= cutAt) {
+                crossfadeRunning = false;
+                fadeOutActive = false;
+                fadeInActive = false;
+                setPlayerVolume(nextPlayer, 1f);
+                promoteNext(playGeneration);
+                return;
+            }
+            main.postDelayed(this, 40);
         }
     };
     private AudioManager.OnAudioFocusChangeListener focusListener;
@@ -1337,20 +1343,38 @@ public class PlaybackService extends Service {
         return cached != null ? cached : new int[]{0, 0};
     }
 
-    /** 歌词元信息前缀（Intro / 作词 / 作曲 / 编曲 / 制作人等），不参与前奏尾奏裁剪。 */
-    private static final String[] LYRIC_META_PREFIXES = {
-            "intro", "outro", "interlude", "instrumental", "纯音乐", "前奏", "间奏", "尾奏",
-            "作词", "作曲", "编曲", "制作人", "制作", "监制", "混音", "录音", "母带",
-            "弦乐", "和声", "配唱", "吉他", "贝斯", "鼓", "键盘", "词/曲", "词曲",
-            "音乐总监", "出品", "发行", "版权", "整理", "翻译",
+    /** 录音棚、制作/发行公司等署名关键词：出现在行内任意位置都算元信息，仅影响裁剪边界。 */
+    private static final String[] LYRIC_META_ANYWHERE = {
+            "录音棚", "录音室", "录音师", "录音工程师", "音乐制作", "制作公司", "制作人",
+            "出品公司", "发行公司", "发行方", "版权所有", "音乐总监", "词/曲", "词曲",
+            "recording studio", "sound designer", "mixed by", "mastered by",
+            "produced by", "written by", "lyrics by", "composed by", "arranged by"
+    };
+
+    /** 行首元信息前缀：短词只在行首匹配，避免误伤含「鼓」「制作」等字的正常歌词。 */
+    private static final String[] LYRIC_META_PREFIXES_CN = {
+            "作词", "作曲", "编曲", "监制", "制作", "混音", "母带", "录音",
+            "弦乐", "和声", "配唱", "吉他", "贝斯", "鼓", "键盘",
+            "出品", "发行", "版权", "整理", "翻译", "企划", "统筹", "宣传",
+            "纯音乐", "前奏", "间奏", "尾奏"
+    };
+
+    private static final String[] LYRIC_META_PREFIXES_EN = {
+            "intro", "outro", "interlude", "instrumental",
             "lyrics", "lyric", "composer", "composed", "arranger", "arranged",
-            "producer", "produced", "mixed", "mastered", "written", "op", "sp"
+            "producer", "produced", "mixed", "mastered", "written", "recorded", "op", "sp"
     };
 
     private static boolean isLyricMetadata(String text) {
         String t = text == null ? "" : text.trim().toLowerCase();
         if (t.isEmpty()) return true;
-        for (String p : LYRIC_META_PREFIXES) {
+        for (String k : LYRIC_META_ANYWHERE) {
+            if (t.contains(k)) return true;
+        }
+        for (String p : LYRIC_META_PREFIXES_CN) {
+            if (t.startsWith(p)) return true;
+        }
+        for (String p : LYRIC_META_PREFIXES_EN) {
             if (!t.startsWith(p)) continue;
             // 纯英文短前缀要求后接空白或标点，避免把 "Introduce..." 之类歌词误判为元信息
             if (p.matches("[a-z]+") && t.length() > p.length()) {
@@ -1487,13 +1511,19 @@ public class PlaybackService extends Service {
             main.removeCallbacks(crossfadeTimer);
             crossfadeTimer = null;
         }
+        if (fadeStartTimer != null) {
+            main.removeCallbacks(fadeStartTimer);
+            fadeStartTimer = null;
+        }
         cancelCrossfade();
     }
 
+    /** 取消淡化状态但不复位旧播放器音量，避免切歌释放前突跳产生爆音。 */
     private void cancelCrossfade() {
         crossfadeRunning = false;
-        main.removeCallbacks(crossfadeTick);
-        setPlayerVolume(player, 1f);
+        fadeOutActive = false;
+        fadeInActive = false;
+        main.removeCallbacks(fadeVolumeTick);
     }
 
     private void releaseNextPlayerOnly() {
@@ -1538,20 +1568,18 @@ public class PlaybackService extends Service {
     private void cancelGapless() {
         cancelTimersOnly();
         releaseNextPlayerOnly();
+        setPlayerVolume(player, 1f);
     }
 
-    /** 两端均大于 0 时重叠时长封顶 2 秒，避免两首人声长时间叠加发浑；单端淡化保留完整时长。 */
+    /** 返回 {淡出毫秒, 淡进毫秒, 重叠毫秒}：淡出保留完整设置时长，重叠封顶 2 秒。 */
     private long[] effectiveFades() {
         long out = Prefs.fadeOutSec(this) * 1000L;
         long in = Prefs.fadeInSec(this) * 1000L;
-        if (out > 0 && in > 0) {
-            out = Math.min(MAX_OVERLAP_MS, out);
-            in = Math.min(MAX_OVERLAP_MS, in);
-        }
-        return new long[]{out, in, Math.max(out, in)};
+        long overlap = (out > 0 && in > 0) ? Math.min(MAX_OVERLAP_MS, Math.max(out, in)) : 0L;
+        return new long[]{out, in, overlap};
     }
 
-    /** 按有效终点安排「预载下一首」「淡出/交叉淡化起点」与「切歌」定时任务。 */
+    /** 以切歌点为唯一终点安排预载、淡出起点与重叠起点；淡化完成后才 promoteNext。 */
     private void scheduleGapless(int gen, Song s) {
         cancelTimersOnly();
         if (!playing || player == null || s == null) return;
@@ -1570,64 +1598,77 @@ public class PlaybackService extends Service {
                 : ((trimEndMs > trimStartMs) ? GAPLESS_CUT_LEAD_MS : NO_TRIM_CUT_LEAD_MS);
         long remain = Math.max(0, end - pos - cutLead);
         long[] fades = effectiveFades();
-        boolean overlap = fades[0] > 0 && fades[1] > 0;
-        long fadeSpanMs = overlap ? fades[2] : fades[0];
-        // 两端均大于 0 时重叠交叉播放；仅尾部淡出时顺序淡出；仅开头淡进时在切歌后渐入
-        long preloadLead = fadeSpanMs > 0 ? fadeSpanMs + 2000L : GAPLESS_PRELOAD_LEAD_MS;
-        long preloadDelay = Math.min(2000L, Math.max(0, remain - preloadLead));
+        long outMs = fades[0], inMs = fades[1], overlapMs = fades[2];
+        long preloadDelay = Math.min(2000L, Math.max(0, remain - overlapMs - 1500L));
         preloadTimer = () -> {
             preloadTimer = null;
             preloadNext(gen);
         };
         main.postDelayed(preloadTimer, preloadDelay);
-        if (fadeSpanMs > 0) {
-            scheduleCrossfadeStart(gen, Math.max(0L, remain - fadeSpanMs), overlap);
+        if (outMs == 0 && inMs == 0) {
+            endTimer = () -> {
+                endTimer = null;
+                promoteNext(gen);
+            };
+            main.postDelayed(endTimer, remain);
+            return;
         }
-        endTimer = () -> {
-            endTimer = null;
-            promoteNext(gen);
+        long now = SystemClock.uptimeMillis();
+        cutAt = now + remain;
+        fadeOutStartAt = cutAt - outMs;
+        fadeOutEndAt = cutAt;
+        fadeInStartAt = cutAt - overlapMs;
+        fadeInEndAt = cutAt;
+        crossfadeRunning = true;
+        fadeStartTimer = () -> {
+            fadeStartTimer = null;
+            if (gen != playGeneration || !playing || player == null) return;
+            fadeOutActive = outMs > 0;
+            startFadeTick();
+            if (outMs > 0) Api.log("fade-out started: " + outMs + "ms · cut in " + (cutAt - SystemClock.uptimeMillis()) + "ms");
         };
-        main.postDelayed(endTimer, remain);
+        main.postDelayed(fadeStartTimer, Math.max(0L, fadeOutStartAt - now));
+        if (overlapMs > 0) {
+            scheduleCrossfadeStart(gen, Math.max(0L, fadeInStartAt - now));
+        }
     }
 
-    private void scheduleCrossfadeStart(int gen, long delayMs, boolean needsNext) {
+    private void startFadeTick() {
+        main.removeCallbacks(fadeVolumeTick);
+        main.postDelayed(fadeVolumeTick, 0);
+    }
+
+    private void scheduleCrossfadeStart(int gen, long delayMs) {
         crossfadeTimer = () -> {
             crossfadeTimer = null;
             if (gen != playGeneration || !playing || player == null) return;
-            if (needsNext && (nextPlayer == null || !nextPrepared) && delayMs > 250L) {
-                scheduleCrossfadeStart(gen, 250L, true);
+            if ((nextPlayer == null || !nextPrepared) && cutAt - SystemClock.uptimeMillis() > 250L) {
+                scheduleCrossfadeStart(gen, 250L);
                 return;
             }
-            if (needsNext) startCrossfade(gen);
-            else startFadeOut(gen);
+            startCrossfade(gen);
         };
         main.postDelayed(crossfadeTimer, delayMs);
     }
 
-    /** 交叉淡化起点：提前以 0 音量起播下一首，两端音量各自渐变并在切歌点同时完成。 */
+    /** 重叠起点：以 0 音量起播下一首并同步画面，淡入到切歌点恰好到 1，避免任何音量跳变。 */
     private void startCrossfade(int gen) {
         if (gen != playGeneration || !playing || player == null || nextPlayer == null || !nextPrepared) return;
         long[] fades = effectiveFades();
-        long outMs = fades[0];
-        long inMs = fades[1];
-        if (outMs <= 0 || inMs <= 0) return;
+        if (fades[2] <= 0) return;
         cancelFadeIn();
+        setPlayerVolume(nextPlayer, 0f);
         try {
             nextPlayer.start();
         } catch (Exception e) {
             Api.log("crossfade start failed: " + e.getMessage());
             return;
         }
-        long now = SystemClock.uptimeMillis();
-        crossfadeTotalMs = fades[2];
-        crossfadeOutMs = outMs;
-        crossfadeInMs = inMs;
-        crossfadeStart = now;
-        crossfadeEndAt = now + crossfadeTotalMs;
+        fadeInActive = true;
+        fadeInStartAt = SystemClock.uptimeMillis();
+        fadeInEndAt = cutAt;
         crossfadeRunning = true;
-        main.removeCallbacks(crossfadeTick);
-        main.postDelayed(crossfadeTick, 0);
-        // 下一首起播即同步画面、歌词与进度，避免声音已切而界面仍停在旧歌
+        startFadeTick();
         final Song incoming = nextSong;
         if (incoming != null) {
             uiSwitchedToNext = true;
@@ -1637,25 +1678,8 @@ public class PlaybackService extends Service {
             updateSession();
             io.execute(() -> loadLyrics(incoming));
         }
-        Api.log("crossfade started: out=" + outMs + "ms in=" + inMs + "ms · ui=" + (incoming == null ? "none" : incoming.name));
-    }
-
-    /** 仅设置尾部淡出时，在切歌点前顺序把当前播放器渐变到静音。 */
-    private void startFadeOut(int gen) {
-        if (gen != playGeneration || !playing || player == null) return;
-        long outMs = Prefs.fadeOutSec(this) * 1000L;
-        if (outMs <= 0) return;
-        cancelFadeIn();
-        long now = SystemClock.uptimeMillis();
-        crossfadeTotalMs = outMs;
-        crossfadeOutMs = outMs;
-        crossfadeInMs = 0L;
-        crossfadeStart = now;
-        crossfadeEndAt = now + outMs;
-        crossfadeRunning = true;
-        main.removeCallbacks(crossfadeTick);
-        main.postDelayed(crossfadeTick, 0);
-        Api.log("fade-out started: " + outMs + "ms");
+        Api.log("crossfade started: out=" + fades[0] + "ms overlap=" + fades[2]
+                + "ms · ui=" + (incoming == null ? "none" : incoming.name));
     }
 
     /** 按当前播放顺序预检并预载下一首；失败立即标注并顺延，连续 5 首失败才提示。 */
