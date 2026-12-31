@@ -371,7 +371,7 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="2dp"
-                android:text="两端均大于 0 时重叠交叉播放，淡出与淡进都在切歌点完成；任一端为 0 秒则改为顺序淡出或淡入，对三档均生效"
+                android:text="两端均大于 0 时重叠交叉播放（重叠上限 2 秒，等功率淡化）并在切歌点同时完成；任一端为 0 秒则改为顺序淡出或淡入，对三档均生效"
                 android:textColor="#6F8199"
                 android:textSize="12sp" />
 

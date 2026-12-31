@@ -154,7 +154,9 @@ public class PlaybackService extends Service {
         }
     };
     // 头尾交叉淡化：在切歌点前提前起播下一首，两播放器独立渐变音量，到切歌点同时完成
+    private static final long MAX_OVERLAP_MS = 2000L;
     private boolean crossfadeRunning = false;
+    private boolean uiSwitchedToNext = false;
     private long crossfadeStart = 0L;
     private long crossfadeEndAt = 0L;
     private long crossfadeTotalMs = 0L;
@@ -167,10 +169,13 @@ public class PlaybackService extends Service {
             if (!crossfadeRunning) return;
             long now = SystemClock.uptimeMillis();
             long elapsed = Math.max(0L, now - crossfadeStart);
-            float vOut = crossfadeOutMs > 0
-                    ? clamp01(1f - (float) (elapsed - (crossfadeTotalMs - crossfadeOutMs)) / crossfadeOutMs) : 1f;
-            float vIn = crossfadeInMs > 0
+            // 等功率曲线（cos / sin）：两路叠加时总响度近似恒定，避免线性相加发浑
+            float pOut = crossfadeOutMs > 0
+                    ? clamp01(1f - (float) (elapsed - (crossfadeTotalMs - crossfadeOutMs)) / crossfadeOutMs) : 0f;
+            float pIn = crossfadeInMs > 0
                     ? clamp01((float) (elapsed - (crossfadeTotalMs - crossfadeInMs)) / crossfadeInMs) : 1f;
+            float vOut = (float) Math.cos(pOut * Math.PI / 2f);
+            float vIn = (float) Math.sin(pIn * Math.PI / 2f);
             if (nextPlayer == null) vIn = 1f;
             setPlayerVolume(player, vOut * masterVolume);
             setPlayerVolume(nextPlayer, vIn * masterVolume);
@@ -320,6 +325,7 @@ public class PlaybackService extends Service {
             applyEq();
             requestFocus();
             cancelFadeIn();
+            uiSwitchedToNext = false;
             applyPlaybackVolume(1f);
             if (pendingSeek > 0) {
                 try { mp.seekTo(pendingSeek); } catch (Exception ignored) {}
@@ -516,19 +522,30 @@ public class PlaybackService extends Service {
     }
 
     /** 进度与时长使用文件绝对时间：起播即显示真实 trim 起点，歌词 LRC 时间轴也按绝对时间对齐。 */
+    /** 交叉淡化中下一首已出声时，进度与歌词按正在淡入的播放器计算。 */
+    private MediaPlayer displayPlayer() {
+        return crossfadeRunning && uiSwitchedToNext && nextPlayer != null ? nextPlayer : player;
+    }
+
+    private Song displaySong() {
+        return uiSwitchedToNext && nextSong != null ? nextSong : current();
+    }
+
     public int positionMs() {
-        if (!ready || player == null) return 0;
+        MediaPlayer mp = displayPlayer();
+        if (!ready || mp == null) return 0;
         try {
-            return Math.max(0, player.getCurrentPosition());
+            return Math.max(0, mp.getCurrentPosition());
         } catch (Exception e) {
             return 0;
         }
     }
 
     public int durationMs() {
-        if (!ready || player == null) return 0;
+        MediaPlayer mp = displayPlayer();
+        if (!ready || mp == null) return 0;
         try {
-            return Math.max(0, player.getDuration());
+            return Math.max(0, mp.getDuration());
         } catch (Exception e) {
             return 0;
         }
@@ -542,6 +559,10 @@ public class PlaybackService extends Service {
     /** 按文件绝对时间定位进度（限制在有效区间内），并重排无缝预载定时器。 */
     public void seekTo(int posMs) {
         if (!ready || player == null) return;
+        if (crossfadeRunning || uiSwitchedToNext) {
+            cancelGapless();
+            uiSwitchedToNext = false;
+        }
         try {
             int start = Math.max(0, trimStartMs);
             int end = trimEndMs > trimStartMs ? trimEndMs : player.getDuration();
@@ -830,6 +851,7 @@ public class PlaybackService extends Service {
     public void pause() {
         pausedByFocus = false;
         duckedByFocus = false;
+        uiSwitchedToNext = false;
         cancelFadeIn();
         cancelGapless();
         cancelWatchdog();
@@ -1063,6 +1085,7 @@ public class PlaybackService extends Service {
         playing = false;
         pausedByFocus = false;
         duckedByFocus = false;
+        uiSwitchedToNext = false;
         cancelFadeIn();
         applyPlaybackVolume(1f);
         cancelGapless();
@@ -1517,6 +1540,17 @@ public class PlaybackService extends Service {
         releaseNextPlayerOnly();
     }
 
+    /** 两端均大于 0 时重叠时长封顶 2 秒，避免两首人声长时间叠加发浑；单端淡化保留完整时长。 */
+    private long[] effectiveFades() {
+        long out = Prefs.fadeOutSec(this) * 1000L;
+        long in = Prefs.fadeInSec(this) * 1000L;
+        if (out > 0 && in > 0) {
+            out = Math.min(MAX_OVERLAP_MS, out);
+            in = Math.min(MAX_OVERLAP_MS, in);
+        }
+        return new long[]{out, in, Math.max(out, in)};
+    }
+
     /** 按有效终点安排「预载下一首」「淡出/交叉淡化起点」与「切歌」定时任务。 */
     private void scheduleGapless(int gen, Song s) {
         cancelTimersOnly();
@@ -1535,11 +1569,9 @@ public class PlaybackService extends Service {
         long cutLead = (mode == Prefs.GAPLESS_OFF) ? 0L
                 : ((trimEndMs > trimStartMs) ? GAPLESS_CUT_LEAD_MS : NO_TRIM_CUT_LEAD_MS);
         long remain = Math.max(0, end - pos - cutLead);
-        long fadeOutMs = Prefs.fadeOutSec(this) * 1000L;
-        long fadeInMs = Prefs.fadeInSec(this) * 1000L;
-        boolean overlap = fadeOutMs > 0 && fadeInMs > 0;
-        long fadeSpanMs = overlap ? Math.max(fadeOutMs, fadeInMs)
-                : (fadeOutMs > 0 ? fadeOutMs : 0L);
+        long[] fades = effectiveFades();
+        boolean overlap = fades[0] > 0 && fades[1] > 0;
+        long fadeSpanMs = overlap ? fades[2] : fades[0];
         // 两端均大于 0 时重叠交叉播放；仅尾部淡出时顺序淡出；仅开头淡进时在切歌后渐入
         long preloadLead = fadeSpanMs > 0 ? fadeSpanMs + 2000L : GAPLESS_PRELOAD_LEAD_MS;
         long preloadDelay = Math.min(2000L, Math.max(0, remain - preloadLead));
@@ -1575,8 +1607,9 @@ public class PlaybackService extends Service {
     /** 交叉淡化起点：提前以 0 音量起播下一首，两端音量各自渐变并在切歌点同时完成。 */
     private void startCrossfade(int gen) {
         if (gen != playGeneration || !playing || player == null || nextPlayer == null || !nextPrepared) return;
-        long outMs = Prefs.fadeOutSec(this) * 1000L;
-        long inMs = Prefs.fadeInSec(this) * 1000L;
+        long[] fades = effectiveFades();
+        long outMs = fades[0];
+        long inMs = fades[1];
         if (outMs <= 0 || inMs <= 0) return;
         cancelFadeIn();
         try {
@@ -1586,7 +1619,7 @@ public class PlaybackService extends Service {
             return;
         }
         long now = SystemClock.uptimeMillis();
-        crossfadeTotalMs = Math.max(outMs, inMs);
+        crossfadeTotalMs = fades[2];
         crossfadeOutMs = outMs;
         crossfadeInMs = inMs;
         crossfadeStart = now;
@@ -1594,7 +1627,17 @@ public class PlaybackService extends Service {
         crossfadeRunning = true;
         main.removeCallbacks(crossfadeTick);
         main.postDelayed(crossfadeTick, 0);
-        Api.log("crossfade started: out=" + outMs + "ms in=" + inMs + "ms");
+        // 下一首起播即同步画面、歌词与进度，避免声音已切而界面仍停在旧歌
+        final Song incoming = nextSong;
+        if (incoming != null) {
+            uiSwitchedToNext = true;
+            lyrics = Lyrics.empty();
+            notifySongChanged(incoming);
+            notifyLyrics();
+            updateSession();
+            io.execute(() -> loadLyrics(incoming));
+        }
+        Api.log("crossfade started: out=" + outMs + "ms in=" + inMs + "ms · ui=" + (incoming == null ? "none" : incoming.name));
     }
 
     /** 仅设置尾部淡出时，在切歌点前顺序把当前播放器渐变到静音。 */
@@ -1721,6 +1764,8 @@ public class PlaybackService extends Service {
             next();
             return;
         }
+        boolean alreadyShown = uiSwitchedToNext;
+        uiSwitchedToNext = false;
         cancelTimersOnly();
         MediaPlayer old = player;
         old.setOnPreparedListener(null);
@@ -1768,9 +1813,11 @@ public class PlaybackService extends Service {
         playing = true;
         liked = false;
         initLocalSavePercent(s);
-        lyrics = Lyrics.empty();
-        notifySongChanged(s);
-        notifyLyrics();
+        if (!alreadyShown) {
+            lyrics = Lyrics.empty();
+            notifySongChanged(s);
+            notifyLyrics();
+        }
         notifyLike();
         saveState();
         updateSession();
@@ -1783,12 +1830,17 @@ public class PlaybackService extends Service {
         scheduleGapless(gen, s);
     }
 
+    private boolean isDisplayed(Song s) {
+        Song d = displaySong();
+        return s != null && d != null && s.id.equals(d.id);
+    }
+
     private void loadLyrics(Song s) {
         String text = LocalMusic.readLyrics(this, s);
         if (!text.isEmpty()) {
             Lyrics parsed = Lyrics.parse(text);
             main.post(() -> {
-                if (current() != null && s.id.equals(current().id)) {
+                if (isDisplayed(s)) {
                     lyrics = parsed;
                     notifyLyrics();
                 }
@@ -1804,7 +1856,7 @@ public class PlaybackService extends Service {
             if (!text.isEmpty()) LocalMusic.saveLyrics(this, s, text);
             Lyrics parsed = Lyrics.parse(text);
             main.post(() -> {
-                if (current() != null && s.id.equals(current().id)) {
+                if (isDisplayed(s)) {
                     lyrics = parsed;
                     notifyLyrics();
                 }
@@ -2231,7 +2283,7 @@ public class PlaybackService extends Service {
 
     /** 车机首行标题：开启蓝牙歌词时用当前歌词行复用 AVRCP TITLE，关闭或未命中时显示歌名。 */
     private String carTitle() {
-        Song s = current();
+        Song s = displaySong();
         String name = s == null ? getString(R.string.unknown_song) : s.name;
         if (!Prefs.btLyrics(this) || !playing || s == null) return name;
         int idx = lyrics.indexAt(positionMs());
@@ -2245,7 +2297,7 @@ public class PlaybackService extends Service {
 
     private void updateBtLyricTitle(boolean force) {
         if (session == null) return;
-        Song s = current();
+        Song s = displaySong();
         String title = carTitle();
         if (!force && title.equals(lastBtTitle)) return;
         lastBtTitle = title;
@@ -2262,7 +2314,7 @@ public class PlaybackService extends Service {
     }
 
     private void updateSession() {
-        Song s = current();
+        Song s = displaySong();
         PlaybackStateCompat.Builder sb = new PlaybackStateCompat.Builder()
                 .setActions(PlaybackStateCompat.ACTION_PLAY | PlaybackStateCompat.ACTION_PAUSE
                         | PlaybackStateCompat.ACTION_PLAY_PAUSE | PlaybackStateCompat.ACTION_SKIP_TO_NEXT
@@ -2284,7 +2336,7 @@ public class PlaybackService extends Service {
     }
 
     private Notification buildNotification() {
-        Song s = current();
+        Song s = displaySong();
         String title = s == null ? getString(R.string.unknown_song) : s.name;
         String artist = s == null ? "" : s.artist;
         Intent open = new Intent(this, MainActivity.class)
