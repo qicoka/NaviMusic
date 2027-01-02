@@ -61,7 +61,12 @@ public class Lyrics {
                 if (!body.isEmpty()) lines.add(new Line(last, body));
             }
         }
-        Collections.sort(lines, Comparator.comparingLong(l -> l.timeMs));
+        // API 22 无 java.util.function，避免 Comparator.comparingLong 脱糖后引用 ToLongFunction
+        Collections.sort(lines, new Comparator<Line>() {
+            @Override public int compare(Line a, Line b) {
+                return Long.compare(a.timeMs, b.timeMs);
+            }
+        });
         return new Lyrics(lines);
     }
 

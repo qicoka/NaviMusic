@@ -28,6 +28,7 @@ public class CategoryActivity extends android.app.Activity {
     private ArrayAdapter<String> adapter;
     private Button btnDailyRecommend;
     private Button btnIntelligence;
+    private Button btnLocalMusic;
     private Button btnMyLiked;
     private Button btnSubscribed;
     private Button btnCreated;
@@ -41,6 +42,7 @@ public class CategoryActivity extends android.app.Activity {
         pageText = findViewById(R.id.pageText);
         btnDailyRecommend = findViewById(R.id.btnDailyRecommend);
         btnIntelligence = findViewById(R.id.btnIntelligence);
+        btnLocalMusic = findViewById(R.id.btnLocalMusic);
         btnMyLiked = findViewById(R.id.btnMyLiked);
         btnSubscribed = findViewById(R.id.btnSubscribed);
         btnCreated = findViewById(R.id.btnCreated);
@@ -54,6 +56,7 @@ public class CategoryActivity extends android.app.Activity {
 
         btnDailyRecommend.setOnClickListener(v -> openRecommend("daily_recommend", "每日推荐"));
         btnIntelligence.setOnClickListener(v -> openRecommend("intelligence", "心动模式"));
+        btnLocalMusic.setOnClickListener(v -> openRecommend("local", "本地音乐"));
         btnMyLiked.setOnClickListener(v -> openSavedEntry("我的喜欢"));
         btnSubscribed.setOnClickListener(v -> openMyGroup("subscribed", "我收藏的歌单"));
         btnCreated.setOnClickListener(v -> openMyGroup("created", "我创建的歌单"));

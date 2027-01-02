@@ -1532,13 +1532,30 @@ class AgentHandler(BaseHTTPRequestHandler):
         if not keywords:
             self._json(400, {"code": 400, "msg": "缺少 keywords"})
             return
-        data = upstream_json("/cloudsearch", {
-            "keywords": keywords,
-            "type": 1,
-            "limit": 100,
-            "offset": 0,
-        })
-        result = data.get("result") or {}
+        # 同步搜索歌曲（type=1）与歌单（type=1000），一次请求同时返回两类结果
+        fetched: dict[str, dict] = {}
+
+        def fetch(kind: str, typ: int) -> None:
+            try:
+                fetched[kind] = upstream_json("/cloudsearch", {
+                    "keywords": keywords,
+                    "type": typ,
+                    "limit": 100,
+                    "offset": 0,
+                })
+            except Exception:
+                fetched[kind] = {}
+
+        threads = [
+            threading.Thread(target=fetch, args=("songs", 1), daemon=True),
+            threading.Thread(target=fetch, args=("playlists", 1000), daemon=True),
+        ]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join(timeout=15)
+
+        result = (fetched.get("songs") or {}).get("result") or {}
         raw = result.get("songs") or []
         songs: list[dict] = []
         for item in raw:
@@ -1551,9 +1568,27 @@ class AgentHandler(BaseHTTPRequestHandler):
                 "name": item.get("name", ""),
                 "artist": " / ".join(names) or "未知歌手",
             })
-        self._json(200, page_slice(
-            songs, _int(q.get("page"), 1), _int(q.get("size"), 50)
-        ))
+        pl_result = (fetched.get("playlists") or {}).get("result") or {}
+        pl_raw = pl_result.get("playlists") or pl_result.get("playlist") or []
+        playlists: list[dict] = []
+        for item in pl_raw:
+            if not isinstance(item, dict):
+                continue
+            creator = item.get("creator") or {}
+            playlists.append({
+                "id": str(item.get("id", "")),
+                "name": item.get("name", ""),
+                "cover": item.get("coverImgUrl", ""),
+                "trackCount": _int(item.get("trackCount"), 0),
+                "playCount": _int(item.get("playCount"), 0),
+                "creator": creator.get("nickname", "") if isinstance(creator, dict) else "",
+                "description": item.get("description", "") or "",
+            })
+        paged = page_slice(songs, _int(q.get("page"), 1), _int(q.get("size"), 50))
+        pl_size = max(1, min(50, _int(q.get("playlistSize"), 30)))
+        paged["playlists"] = playlists[:pl_size]
+        paged["playlistTotal"] = len(playlists)
+        self._json(200, paged)
 
     def _car_favorites(self, q: dict) -> None:
         cookie = STORE.config.get("cookie", "")

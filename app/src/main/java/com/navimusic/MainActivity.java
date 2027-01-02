@@ -33,6 +33,8 @@ import android.widget.TextView;
 import android.widget.Toast;
 import android.widget.FrameLayout;
 
+import androidx.core.content.ContextCompat;
+
 import org.json.JSONArray;
 import org.json.JSONObject;
 
@@ -112,10 +114,18 @@ public class MainActivity extends android.app.Activity {
     private ImageButton searchCloseBtn;
     private Button searchPlayAllBtn;
     private TextView searchHint;
+    private View searchTabs;
+    private Button tabSongs;
+    private Button tabPlaylists;
     private ListView searchList;
     private ArrayAdapter<String> searchAdapter;
     private final List<String> searchLabels = new ArrayList<>();
     private final List<Song> searchSongs = new ArrayList<>();
+    private ListView searchPlaylistList;
+    private ArrayAdapter<String> searchPlaylistAdapter;
+    private final List<String> searchPlaylistLabels = new ArrayList<>();
+    private final List<JSONObject> searchPlaylists = new ArrayList<>();
+    private int searchTab = 0;
     private volatile int searchGeneration = 0;
 
     private final PlaybackService.Callback callback = new PlaybackService.Callback() {
@@ -241,9 +251,15 @@ public class MainActivity extends android.app.Activity {
         searchCloseBtn = findViewById(R.id.searchCloseBtn);
         searchPlayAllBtn = findViewById(R.id.searchPlayAllBtn);
         searchHint = findViewById(R.id.searchHint);
+        searchTabs = findViewById(R.id.searchTabs);
+        tabSongs = findViewById(R.id.tabSongs);
+        tabPlaylists = findViewById(R.id.tabPlaylists);
         searchList = findViewById(R.id.searchList);
         searchAdapter = new ArrayAdapter<>(this, R.layout.item_text, R.id.itemText, searchLabels);
         searchList.setAdapter(searchAdapter);
+        searchPlaylistList = findViewById(R.id.searchPlaylistList);
+        searchPlaylistAdapter = new ArrayAdapter<>(this, R.layout.item_text, R.id.itemText, searchPlaylistLabels);
+        searchPlaylistList.setAdapter(searchPlaylistAdapter);
 
         applyModeIcon();
         modeBtn.setOnClickListener(v -> {
@@ -310,6 +326,9 @@ public class MainActivity extends android.app.Activity {
         });
         searchPlayAllBtn.setOnClickListener(v -> playSearchQueue(0));
         searchList.setOnItemClickListener((parent, view, pos, id) -> playSearchQueue(pos));
+        tabSongs.setOnClickListener(v -> setSearchTab(0));
+        tabPlaylists.setOnClickListener(v -> setSearchTab(1));
+        searchPlaylistList.setOnItemClickListener((parent, view, pos, id) -> openSearchPlaylist(pos));
 
         root.getViewTreeObserver().addOnGlobalLayoutListener(new ViewTreeObserver.OnGlobalLayoutListener() {
             @Override public void onGlobalLayout() {
@@ -371,9 +390,12 @@ public class MainActivity extends android.app.Activity {
             return;
         }
         hideKeyboard();
+        setSearchTab(0);
         searchHint.setText("搜索中…");
         searchHint.setVisibility(View.VISIBLE);
+        searchTabs.setVisibility(View.GONE);
         searchList.setVisibility(View.GONE);
+        searchPlaylistList.setVisibility(View.GONE);
         searchPlayAllBtn.setVisibility(View.GONE);
         final int gen = ++searchGeneration;
         Executors.newSingleThreadExecutor().execute(() -> {
@@ -393,6 +415,16 @@ public class MainActivity extends android.app.Activity {
                     found.add(s);
                     texts.add(String.format("%02d  %s", i + 1, s.display()));
                 }
+                JSONArray plArr = Api.array(o, "playlists");
+                List<JSONObject> foundPl = new ArrayList<>();
+                List<String> plTexts = new ArrayList<>();
+                for (int i = 0; i < plArr.length(); i++) {
+                    JSONObject item = plArr.optJSONObject(i);
+                    if (item == null || item.optString("id").isEmpty()) continue;
+                    foundPl.add(item);
+                    plTexts.add(String.format("%02d  %s  (%d 首)", i + 1,
+                            item.optString("name"), item.optInt("trackCount")));
+                }
                 runOnUiThread(() -> {
                     if (gen != searchGeneration) return;
                     searchSongs.clear();
@@ -400,16 +432,24 @@ public class MainActivity extends android.app.Activity {
                     searchLabels.clear();
                     searchLabels.addAll(texts);
                     searchAdapter.notifyDataSetChanged();
-                    if (found.isEmpty()) {
-                        searchHint.setText("没有找到相关歌曲");
+                    searchPlaylists.clear();
+                    searchPlaylists.addAll(foundPl);
+                    searchPlaylistLabels.clear();
+                    searchPlaylistLabels.addAll(plTexts);
+                    searchPlaylistAdapter.notifyDataSetChanged();
+                    if (found.isEmpty() && foundPl.isEmpty()) {
+                        searchHint.setText("没有找到相关歌曲或歌单");
                         searchHint.setVisibility(View.VISIBLE);
+                        searchTabs.setVisibility(View.GONE);
                         searchList.setVisibility(View.GONE);
+                        searchPlaylistList.setVisibility(View.GONE);
                         searchPlayAllBtn.setVisibility(View.GONE);
                     } else {
                         searchHint.setVisibility(View.GONE);
-                        searchPlayAllBtn.setText("播放全部（" + found.size() + " 首）");
-                        searchPlayAllBtn.setVisibility(View.VISIBLE);
-                        searchList.setVisibility(View.VISIBLE);
+                        searchTabs.setVisibility(View.VISIBLE);
+                        tabSongs.setText("歌曲（" + found.size() + "）");
+                        tabPlaylists.setText("歌单（" + foundPl.size() + "）");
+                        setSearchTab(searchSongs.isEmpty() ? 1 : searchTab);
                     }
                 });
             } catch (Exception e) {
@@ -417,11 +457,39 @@ public class MainActivity extends android.app.Activity {
                     if (gen != searchGeneration) return;
                     searchHint.setText("搜索失败：" + e.getMessage());
                     searchHint.setVisibility(View.VISIBLE);
+                    searchTabs.setVisibility(View.GONE);
                     searchList.setVisibility(View.GONE);
+                    searchPlaylistList.setVisibility(View.GONE);
                     searchPlayAllBtn.setVisibility(View.GONE);
                 });
             }
         });
+    }
+
+    private void setSearchTab(int tab) {
+        searchTab = tab;
+        boolean songsTab = tab == 0;
+        int amber = ContextCompat.getColor(this, R.color.amber);
+        int panel = ContextCompat.getColor(this, R.color.panel);
+        int textMain = ContextCompat.getColor(this, R.color.text_main);
+        tabSongs.setBackgroundTintList(android.content.res.ColorStateList.valueOf(songsTab ? amber : panel));
+        tabSongs.setTextColor(songsTab ? 0xFF14181F : textMain);
+        tabPlaylists.setBackgroundTintList(android.content.res.ColorStateList.valueOf(songsTab ? panel : amber));
+        tabPlaylists.setTextColor(songsTab ? textMain : 0xFF14181F);
+        searchList.setVisibility(songsTab && !searchSongs.isEmpty() ? View.VISIBLE : View.GONE);
+        searchPlaylistList.setVisibility(!songsTab && !searchPlaylists.isEmpty() ? View.VISIBLE : View.GONE);
+        searchPlayAllBtn.setText("播放全部（" + searchSongs.size() + " 首）");
+        searchPlayAllBtn.setVisibility(songsTab && !searchSongs.isEmpty() ? View.VISIBLE : View.GONE);
+    }
+
+    private void openSearchPlaylist(int pos) {
+        if (pos < 0 || pos >= searchPlaylists.size()) return;
+        JSONObject pl = searchPlaylists.get(pos);
+        Intent i = new Intent(this, ListActivity.class);
+        i.putExtra("mode", "songs");
+        i.putExtra("playlistId", pl.optString("id"));
+        i.putExtra("title", pl.optString("name"));
+        startActivity(i);
     }
 
     private void playSearchQueue(int pos) {
@@ -858,25 +926,26 @@ public class MainActivity extends android.app.Activity {
     private void requestPermissions() {
         java.util.List<String> need = new java.util.ArrayList<>();
         if (Build.VERSION.SDK_INT <= 28
-                && checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED) {
+                && ContextCompat.checkSelfPermission(this, Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED) {
             need.add(Manifest.permission.WRITE_EXTERNAL_STORAGE);
         }
         if (Build.VERSION.SDK_INT >= 33
-                && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                && ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
             need.add(Manifest.permission.POST_NOTIFICATIONS);
         }
         if (Build.VERSION.SDK_INT >= 33
-                && checkSelfPermission(Manifest.permission.READ_MEDIA_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+                && ContextCompat.checkSelfPermission(this, Manifest.permission.READ_MEDIA_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             need.add(Manifest.permission.READ_MEDIA_AUDIO);
         } else if (Build.VERSION.SDK_INT >= 29 && Build.VERSION.SDK_INT < 33
-                && checkSelfPermission(Manifest.permission.READ_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED) {
+                && ContextCompat.checkSelfPermission(this, Manifest.permission.READ_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED) {
             need.add(Manifest.permission.READ_EXTERNAL_STORAGE);
         }
         if (Build.VERSION.SDK_INT >= 31
-                && checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED) {
+                && ContextCompat.checkSelfPermission(this, Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED) {
             need.add(Manifest.permission.BLUETOOTH_CONNECT);
         }
-        if (!need.isEmpty()) {
+        // API 23 以下无运行时权限申请机制，权限在安装时已授予
+        if (!need.isEmpty() && Build.VERSION.SDK_INT >= 23) {
             requestPermissions(need.toArray(new String[0]), REQ_PERMISSIONS);
         }
     }

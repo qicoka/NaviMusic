@@ -254,6 +254,21 @@ public class PlaybackService extends Service {
     }
     private BroadcastReceiver btReceiver = null;
     private boolean btReceiverRegistered = false;
+    // 车机断电时蓝牙广播可能丢失，用 1 秒 A2DP 状态轮询兜底检测断开
+    private boolean lastA2dpConnected = false;
+    private boolean a2dpPolledOnce = false;
+    private final Runnable a2dpPoller = new Runnable() {
+        @Override public void run() {
+            boolean now = isA2dpConnected();
+            if (a2dpPolledOnce && lastA2dpConnected && !now) {
+                Api.log("a2dp poll detected disconnect");
+                handleBtTransition(false, true, "a2dp_poll");
+            }
+            lastA2dpConnected = now;
+            a2dpPolledOnce = true;
+            main.postDelayed(this, 1000L);
+        }
+    };
 
     private List<Song> queue = new ArrayList<>();
     // 导入当前播放列表时的来源歌单名称，随队列一起持久化
@@ -274,6 +289,14 @@ public class PlaybackService extends Service {
     private boolean localInterleave = false;
     private volatile List<Song> localSongs = new ArrayList<>();
     private volatile Map<String, String> localFileMap = new HashMap<>();
+    // 无网络或 PC Agent 15 秒超时：切到不低于所选档位的本地音乐，每 30 秒后台探测恢复
+    private static final long OFFLINE_PROBE_MS = 30000L;
+    private boolean offlineMode = false;
+    private List<Song> onlineQueueBackup = new ArrayList<>();
+    private int onlineIndexBackup = 0;
+    private String onlineTitleBackup = "";
+    private boolean hasOnlineBackup = false;
+    private Runnable offlineProbe = null;
     /** 乱序模式：进入时先洗牌生成固定播放顺序，使下一首在预载前就已确定。 */
     private final List<Integer> shuffleOrder = new ArrayList<>();
     private int shuffleCursor = -1;
@@ -406,11 +429,12 @@ public class PlaybackService extends Service {
         sleepDeadline = Prefs.sleepDeadline(this);
         loadBadIds();
         registerBtReceiver();
+        main.postDelayed(a2dpPoller, 1000L);
         io.execute(this::loadLocalSongs);
     }
 
     private void loadLocalSongs() {
-        List<Song> found = LocalMusic.load(this);
+        List<Song> found = LocalMusic.loadAtLeast(this);
         Map<String, String> map = new HashMap<>();
         for (Song s : found) {
             if (s.id.startsWith("local:")) map.put(s.id.substring(6), s.localUri);
@@ -637,6 +661,15 @@ public class PlaybackService extends Service {
             queue = saved;
         }
         if (Prefs.playMode(this) == Prefs.MODE_SHUFFLE) rebuildShuffleOrder(startIndex);
+        // 离线重启时若恢复的是本地队列，同样开启 30 秒探测以便服务器恢复后自动切回
+        if (!offlineMode && hasLocal && !isNetworkAvailable()) {
+            offlineMode = true;
+            onlineQueueBackup = new ArrayList<>(saved);
+            onlineIndexBackup = startIndex;
+            onlineTitleBackup = queueTitle;
+            hasOnlineBackup = true;
+            startOfflineProbe();
+        }
         play(startIndex, position);
     }
 
@@ -726,6 +759,105 @@ public class PlaybackService extends Service {
         queue = clean;
         index = idx[0];
         Api.log("server recovered, local interleave disabled");
+    }
+
+    private boolean isNetworkAvailable() {
+        ConnectivityManager cm = (ConnectivityManager) getSystemService(CONNECTIVITY_SERVICE);
+        if (cm == null) return false;
+        if (Build.VERSION.SDK_INT >= 23) {
+            android.net.Network net = cm.getActiveNetwork();
+            NetworkCapabilities caps = cm.getNetworkCapabilities(net);
+            return caps != null && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET);
+        }
+        android.net.NetworkInfo info = cm.getActiveNetworkInfo();
+        return info != null && info.isConnected();
+    }
+
+    /** 无网络或连接 PC Agent 超时：备份在线队列并切换为本地音乐（不低于所选档位）。 */
+    private void enterOfflineMode(String reason) {
+        main.post(() -> {
+            if (offlineMode) return;
+            if (!hasOnlineBackup && !queue.isEmpty()) {
+                onlineQueueBackup = new ArrayList<>(queue);
+                onlineIndexBackup = Math.max(0, Math.min(index, queue.size() - 1));
+                onlineTitleBackup = queueTitle;
+                hasOnlineBackup = true;
+            }
+            loadLocalSongs();
+            List<Song> locals = localSongs;
+            if (locals.isEmpty()) {
+                Api.log("offline switch skipped, no local songs: " + reason);
+                notifyError("无网络或服务器超时，且本地无已下载音乐");
+                return;
+            }
+            offlineMode = true;
+            localInterleave = false;
+            serverFailStreak = 0;
+            serverSuccessStreak = 0;
+            Api.log("offline mode entered: " + reason + " · locals=" + locals.size());
+            cancelGapless();
+            cancelWatchdog();
+            queue = new ArrayList<>(locals);
+            index = 0;
+            queueTitle = "本地音乐（离线）";
+            saveState();
+            startOfflineProbe();
+            notifyError("无网络或服务器超时，已切换本地音乐播放");
+            play(0);
+        });
+    }
+
+    /** 后台探测到服务器恢复：切回在线队列并从断点继续。 */
+    private void exitOfflineMode() {
+        main.post(() -> {
+            if (!offlineMode) return;
+            offlineMode = false;
+            cancelOfflineProbe();
+            if (!hasOnlineBackup || onlineQueueBackup.isEmpty()) {
+                Api.log("offline recovered but no online queue backup");
+                return;
+            }
+            List<Song> restored = new ArrayList<>(onlineQueueBackup);
+            int idx = Math.max(0, Math.min(onlineIndexBackup, restored.size() - 1));
+            String title = onlineTitleBackup;
+            onlineQueueBackup = new ArrayList<>();
+            onlineIndexBackup = 0;
+            onlineTitleBackup = "";
+            hasOnlineBackup = false;
+            cancelGapless();
+            cancelWatchdog();
+            queue = restored;
+            queueTitle = title;
+            Api.log("offline recovered: back to online queue " + queue.size() + " at " + idx);
+            notifyError("服务器已恢复，已切回在线播放");
+            play(idx, 0);
+        });
+    }
+
+    private void startOfflineProbe() {
+        cancelOfflineProbe();
+        offlineProbe = new Runnable() {
+            @Override public void run() {
+                if (!offlineMode) return;
+                new Thread(() -> {
+                    boolean ok = isNetworkAvailable() && Api.reachable(PlaybackService.this, 5000L);
+                    if (ok) {
+                        Api.log("offline probe: server reachable");
+                        exitOfflineMode();
+                    } else {
+                        main.postDelayed(this, OFFLINE_PROBE_MS);
+                    }
+                }, "offline-probe").start();
+            }
+        };
+        main.postDelayed(offlineProbe, OFFLINE_PROBE_MS);
+    }
+
+    private void cancelOfflineProbe() {
+        if (offlineProbe != null) {
+            main.removeCallbacks(offlineProbe);
+            offlineProbe = null;
+        }
     }
 
     /** 返回队列中已有本地音频的首个位置，供服务器断连时立即降级播放。 */
@@ -1072,7 +1204,7 @@ public class PlaybackService extends Service {
 
     private void play(int i, int seekMs) {
         if (queue.isEmpty()) return;
-        ensureBadIdsLoaded();
+        if (!offlineMode) ensureBadIdsLoaded();
         int target = findPlayableIndex(i);
         if (target < 0) {
             cancelWatchdog();
@@ -1098,6 +1230,10 @@ public class PlaybackService extends Service {
                 selected = new Song(selected.id, selected.name, selected.artist, localUri);
                 queue.set(index, selected);
             }
+        }
+        if (!offlineMode && !selected.isLocal() && !isNetworkAvailable()) {
+            enterOfflineMode("无网络");
+            return;
         }
         final Song s = selected;
         final int gen = ++playGeneration;
@@ -1181,6 +1317,10 @@ public class PlaybackService extends Service {
             return;
         }
         if (connectionError) {
+            if (!offlineMode && isConnectionFailure(reason)) {
+                enterOfflineMode(reason);
+                return;
+            }
             onServerConnectionFail();
             int localIdx = firstLocalIndex();
             if (localIdx >= 0) {
@@ -1213,7 +1353,7 @@ public class PlaybackService extends Service {
 
     private void startWatchdog(final int gen, final Song s) {
         cancelWatchdog();
-        final int timeoutMs = s.isLocal() ? 10000 : 5000;
+        final int timeoutMs = s.isLocal() ? 10000 : 15000;
         watchdog = () -> {
             if (gen != playGeneration) return;
             Song cur = current();
@@ -1236,7 +1376,11 @@ public class PlaybackService extends Service {
             }
             cancelGapless();
             try { player.reset(); } catch (Exception ignored) {}
-            handlePlaybackFailure(gen, s, (timeoutMs / 1000) + " 秒无响应", false, !s.isLocal());
+            if (!s.isLocal()) {
+                enterOfflineMode("服务器 15 秒无响应");
+                return;
+            }
+            handlePlaybackFailure(gen, s, (timeoutMs / 1000) + " 秒无响应", false, false);
         };
         main.postDelayed(watchdog, timeoutMs);
     }
@@ -1297,6 +1441,8 @@ public class PlaybackService extends Service {
             if (err != null) {
                 if (isCacheError) {
                     handleCacheFailure(gen, s, err);
+                } else if (isConnectionError && !offlineMode && isConnectionFailure(err)) {
+                    enterOfflineMode(err);
                 } else {
                     handlePlaybackFailure(gen, s, err, isAuthError, isConnectionError);
                 }
@@ -1515,6 +1661,7 @@ public class PlaybackService extends Service {
 
     /** 播放首曲即预载第二、第三首与上一首；候选失败立即标注并继续往后顺延，连续 5 首失败才提示。 */
     private void prefetchNeighbors() {
+        if (offlineMode) return;
         resetPrefetchFailStreak();
         final int prevIdx = findPrevPlayableIndex();
         prefetchIo.execute(() -> {
@@ -2036,6 +2183,7 @@ public class PlaybackService extends Service {
             });
             return;
         }
+        if (offlineMode || !isNetworkAvailable()) return;
         String serverId = LocalMusic.resolveSongId(this, s);
         if (serverId.isEmpty()) return;
         try {
@@ -2055,6 +2203,7 @@ public class PlaybackService extends Service {
 
     /** 本地优先播放时歌曲带 localUri，但网易云数字 ID 仍可用于喜欢接口。 */
     private void checkLiked(Song s) {
+        if (offlineMode || !isNetworkAvailable()) return;
         String serverId = LocalMusic.resolveSongId(this, s);
         if (serverId.isEmpty()) return;
         try {
@@ -2142,6 +2291,7 @@ public class PlaybackService extends Service {
                 return;
             }
             if (!hasMp3) {
+                if (offlineMode || !isNetworkAvailable()) return;
                 String url = streamUrl(s);
                 try (Response resp = Api.clientForSave(this).newCall(new Request.Builder().url(url).build()).execute()) {
                     ResponseBody body = resp.body();
@@ -2430,6 +2580,8 @@ public class PlaybackService extends Service {
 
     /** 蓝牙连上且 App 在后台立即起播；断开暂停并保留进度。重复事件做幂等处理。 */
     private void handleBtTransition(boolean connect, boolean disconnect, String source) {
+        if (connect && isA2dpConnected()) lastA2dpConnected = true;
+        if (disconnect) lastA2dpConnected = false;
         if (connect) {
             Api.log("bt connect event: " + source);
             if (!NaviMusicApp.isForeground(this)) {
@@ -2614,6 +2766,8 @@ public class PlaybackService extends Service {
         main.removeCallbacks(stateSaver);
         main.removeCallbacks(sleepChecker);
         main.removeCallbacks(btLyricLoop);
+        main.removeCallbacks(a2dpPoller);
+        cancelOfflineProbe();
         saveState();
         abandonFocus();
         if (equalizer != null) {

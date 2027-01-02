@@ -58,7 +58,8 @@ public class ListActivity extends android.app.Activity {
         ((TextView) findViewById(R.id.titleText)).setText(title == null ? "曲库" : title);
         page = getIntent().getIntExtra("page", 1);
 
-        boolean allSongs = "songs".equals(mode) || "daily_recommend".equals(mode) || "intelligence".equals(mode);
+        boolean allSongs = "songs".equals(mode) || "daily_recommend".equals(mode)
+                || "intelligence".equals(mode) || "local".equals(mode);
         playAllBtn = findViewById(R.id.playAllBtn);
         playAllBtn.setVisibility(allSongs ? View.VISIBLE : View.GONE);
         findViewById(R.id.pagerRow).setVisibility(allSongs ? View.GONE : View.VISIBLE);
@@ -118,6 +119,27 @@ public class ListActivity extends android.app.Activity {
         forceReload = false;
         Executors.newSingleThreadExecutor().execute(() -> {
             try {
+                if ("local".equals(mode)) {
+                    List<Song> found = LocalMusic.loadAtLeast(this);
+                    List<String> newLabels = new ArrayList<>();
+                    for (int i = 0; i < found.size(); i++) {
+                        newLabels.add(String.format("%02d  %s", i + 1, found.get(i).display()));
+                    }
+                    runOnUiThread(() -> {
+                        songs.clear(); songs.addAll(found);
+                        playlists.clear();
+                        labels.clear(); labels.addAll(newLabels);
+                        pages = 1;
+                        pageText.setText("1 / 1");
+                        playAllBtn.setText("播放全部（" + songs.size() + " 首）");
+                        adapter.notifyDataSetChanged();
+                        if (songs.isEmpty()) {
+                            Toast.makeText(this, "手机暂无已下载音乐", Toast.LENGTH_SHORT).show();
+                        }
+                        finishRefresh(force);
+                    });
+                    return;
+                }
                 Map<String, String> p = new HashMap<>();
                 p.put("page", String.valueOf(page));
                 p.put("size", "20");

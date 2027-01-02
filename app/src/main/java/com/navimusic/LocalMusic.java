@@ -10,20 +10,34 @@ import android.provider.MediaStore;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
+import java.io.ByteArrayOutputStream;
 import java.io.File;
+import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /** 手机端本地优先资源：按音质分目录的已下载音频索引 + 歌词/封面缓存。 */
 public final class LocalMusic {
     private static final String DIR = "Music/NaviMusic";
 
     private LocalMusic() {}
+
+    /** API 22 兼容的文件读取：File.toPath()/Files.readAllBytes 需要 API 26。 */
+    private static byte[] readAllBytes(File f) throws Exception {
+        try (FileInputStream in = new FileInputStream(f)) {
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            byte[] buf = new byte[8192];
+            int n;
+            while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+            return out.toByteArray();
+        }
+    }
 
     /** 当前音质在手机存储中的相对目录：Music/NaviMusic/<quality>。 */
     public static String mediaStoreRelativePath(Context c) {
@@ -34,10 +48,19 @@ public final class LocalMusic {
         return ".flac".equals(Prefs.qualityExt(c)) ? "audio/flac" : "audio/mpeg";
     }
 
+    /** 仅当前所选档位的本地歌曲，用于在线播放时按文件名优先命中本地缓存。 */
     public static List<Song> load(Context c) {
+        return load(c, Prefs.qualityIndex(c), false);
+    }
+
+    /** 不低于所选档位的全部本地歌曲（如选「较高」则较高/极高/无损都播），供离线与本地音乐入口使用。 */
+    public static List<Song> loadAtLeast(Context c) {
+        return load(c, Prefs.qualityIndex(c), true);
+    }
+
+    private static List<Song> load(Context c, int minQuality, boolean atLeast) {
         List<Song> out = new ArrayList<>();
-        String quality = Prefs.quality(c);
-        String ext = Prefs.qualityExt(c);
+        Set<String> seen = new HashSet<>();
         if (Build.VERSION.SDK_INT >= 29) {
             try (Cursor cur = c.getContentResolver().query(
                     MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
@@ -52,7 +75,10 @@ public final class LocalMusic {
                     while (cur.moveToNext()) {
                         String name = cur.getString(1);
                         String rel = cur.getString(2);
-                        if (rel == null || !isOurDir(rel, name, quality, ext)) continue;
+                        if (rel == null) continue;
+                        int q = dirQuality(rel, name);
+                        if (q < 0 || (atLeast ? q < minQuality : q != minQuality)) continue;
+                        if (!seen.add(name)) continue;
                         long id = cur.getLong(0);
                         Uri uri = Uri.withAppendedPath(
                                 MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, String.valueOf(id));
@@ -67,21 +93,28 @@ public final class LocalMusic {
             try {
                 File root = new File(Environment.getExternalStoragePublicDirectory(
                         Environment.DIRECTORY_MUSIC), "NaviMusic");
-                File qDir = new File(root, quality);
-                File[] files = qDir.listFiles();
-                if (files != null) {
-                    for (File f : files) {
-                        if (f.isFile() && f.getName().toLowerCase().endsWith(ext)) {
-                            out.add(fromFile(f.getName(), Uri.fromFile(f).toString()));
+                int start = atLeast ? minQuality : Prefs.qualityIndex(c);
+                for (int i = start; i < Prefs.QUALITY_LEVELS.length; i++) {
+                    String level = Prefs.QUALITY_LEVELS[i];
+                    String ext = "lossless".equals(level) ? ".flac" : ".mp3";
+                    File qDir = new File(root, level);
+                    File[] files = qDir.listFiles();
+                    if (files != null) {
+                        for (File f : files) {
+                            if (f.isFile() && f.getName().toLowerCase().endsWith(ext)
+                                    && seen.add(f.getName())) {
+                                out.add(fromFile(f.getName(), Uri.fromFile(f).toString()));
+                            }
                         }
                     }
                 }
                 // higher 兼容旧根目录 MP3，避免升级后重复下载历史缓存
-                if ("higher".equals(quality)) {
+                if (start <= 1) {
                     File[] legacy = root.listFiles();
                     if (legacy != null) {
                         for (File f : legacy) {
-                            if (f.isFile() && f.getName().toLowerCase().endsWith(".mp3")) {
+                            if (f.isFile() && f.getName().toLowerCase().endsWith(".mp3")
+                                    && seen.add(f.getName())) {
                                 out.add(fromFile(f.getName(), Uri.fromFile(f).toString()));
                             }
                         }
@@ -92,6 +125,24 @@ public final class LocalMusic {
             }
         }
         return out;
+    }
+
+    /** 返回文件所属档位下标；不匹配返回 -1。旧根目录 MP3 归为 higher。 */
+    private static int dirQuality(String rel, String name) {
+        if (name == null) return -1;
+        String r = rel.replace('\\', '/');
+        for (int i = 0; i < Prefs.QUALITY_LEVELS.length; i++) {
+            String level = Prefs.QUALITY_LEVELS[i];
+            String sub = DIR + "/" + level;
+            if (r.equals(sub) || r.startsWith(sub + "/")) {
+                String ext = "lossless".equals(level) ? ".flac" : ".mp3";
+                return name.toLowerCase().endsWith(ext) ? i : -1;
+            }
+        }
+        if ((r.equals(DIR) || r.startsWith(DIR + "/")) && name.toLowerCase().endsWith(".mp3")) {
+            return 1;
+        }
+        return -1;
     }
 
     /** 返回「歌曲名 - 作者.mp3 文件名 → content:// Uri」映射，用于按歌名优先命中本地音频。 */
@@ -106,7 +157,7 @@ public final class LocalMusic {
     public static String readLyrics(Context c, Song s) {
         File f = new File(cacheDir(c, "lyrics"), key(s) + ".lrc");
         try {
-            return new String(Files.readAllBytes(f.toPath()), StandardCharsets.UTF_8);
+            return new String(readAllBytes(f), StandardCharsets.UTF_8);
         } catch (Exception e) {
             return "";
         }
@@ -126,7 +177,7 @@ public final class LocalMusic {
     public static byte[] readCover(Context c, Song s) {
         File f = new File(cacheDir(c, "covers"), key(s) + ".jpg");
         try {
-            byte[] data = Files.readAllBytes(f.toPath());
+            byte[] data = readAllBytes(f);
             return data.length >= 100 ? data : null;
         } catch (Exception e) {
             return null;
@@ -148,7 +199,7 @@ public final class LocalMusic {
     public static int[] readTrim(Context c, Song s) {
         File f = new File(cacheDir(c, "trim"), key(s) + "_" + Prefs.quality(c) + ".txt");
         try {
-            String[] p = new String(Files.readAllBytes(f.toPath()), StandardCharsets.UTF_8)
+            String[] p = new String(readAllBytes(f), StandardCharsets.UTF_8)
                     .trim().split(",");
             if (p.length == 2) {
                 int a = Integer.parseInt(p[0]);
@@ -237,19 +288,6 @@ public final class LocalMusic {
         if (raw.startsWith("local:")) raw = raw.substring(6);
         String safe = raw.replaceAll("[^A-Za-z0-9_\\-]", "_");
         return safe.isEmpty() ? "unknown" : safe;
-    }
-
-    private static boolean isOurDir(String rel, String name, String quality, String ext) {
-        if (name == null) return false;
-        String r = rel.replace('\\', '/');
-        String sub = DIR + "/" + quality;
-        if (r.equals(sub) || r.startsWith(sub + "/")) {
-            return name.toLowerCase().endsWith(ext);
-        }
-        // higher 回退旧根目录 MP3
-        return "higher".equals(quality)
-                && (r.equals(DIR) || r.startsWith(DIR + "/"))
-                && name.toLowerCase().endsWith(".mp3");
     }
 
     /** 解析「歌曲名 - 作者.mp3」，兼容无分隔符或旧格式文件名。 */

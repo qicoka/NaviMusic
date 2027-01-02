@@ -8,10 +8,14 @@ android {
 
     defaultConfig {
         applicationId 'com.navimusic'
-        minSdk 24
+        // -Pnavi32：32 位 armeabi-v7a、兼容 Android 5.1.1（API 22）的独立构建
+        minSdk project.hasProperty('navi32') ? 22 : 24
         targetSdk 34
-        versionCode 65
-        versionName '1.64'
+        versionCode project.hasProperty('navi32') ? 1 : 66
+        versionName project.hasProperty('navi32') ? '0.1' : '1.65'
+        if (project.hasProperty('navi32')) {
+            ndk { abiFilters 'armeabi-v7a' }
+        }
     }
 
     compileOptions {

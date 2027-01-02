@@ -34,6 +34,10 @@ public final class Api {
     private static String dnsIp = "";
     private static long dnsAt = 0L;
     private static OkHttpClient client;
+    private static final OkHttpClient PROBE_CLIENT = new OkHttpClient.Builder()
+            .connectTimeout(5, TimeUnit.SECONDS)
+            .readTimeout(15, TimeUnit.SECONDS)
+            .build();
 
     private Api() {}
 
@@ -160,6 +164,8 @@ public final class Api {
             client = new OkHttpClient.Builder()
                     .connectTimeout(10, TimeUnit.SECONDS)
                     .readTimeout(20, TimeUnit.SECONDS)
+                    // 单次请求（含音频 HEAD 预检）超过 15 秒视为 PC Agent 超时，触发本地播放
+                    .callTimeout(15, TimeUnit.SECONDS)
                     .addInterceptor(chain -> {
                         Request orig = chain.request();
                         String token = Prefs.token(c);
@@ -174,6 +180,29 @@ public final class Api {
 
     public static OkHttpClient clientForSave(Context c) {
         return client(c);
+    }
+
+    /** 轻量探测 PC Agent 是否恢复；超时 timeoutMs 毫秒返回 false，失败时刷新一次域名 IP 重试。 */
+    public static boolean reachable(Context c, long timeoutMs) {
+        String token = Prefs.token(c);
+        for (int attempt = 0; attempt < 2; attempt++) {
+            Exception last = null;
+            try {
+                String target = url(c, "car/status") + "?timestamp=" + System.currentTimeMillis();
+                Request.Builder b = new Request.Builder().url(target).get();
+                if (!token.isEmpty()) b.header("X-Player-Token", token);
+                okhttp3.Call call = PROBE_CLIENT.newCall(b.build());
+                call.timeout().timeout(timeoutMs, TimeUnit.MILLISECONDS);
+                try (Response resp = call.execute()) {
+                    if (resp.isSuccessful()) return true;
+                }
+            } catch (Exception e) {
+                last = e;
+            }
+            if (attempt == 0 && refreshHost(c, last)) continue;
+            break;
+        }
+        return false;
     }
 
     public static String url(Context c, String path) {

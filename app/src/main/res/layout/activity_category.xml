@@ -53,11 +53,11 @@
             android:layout_width="0dp"
             android:layout_height="52dp"
             android:layout_weight="1"
-            android:layout_marginRight="6dp"
+            android:layout_marginRight="4dp"
             android:backgroundTint="@color/panel"
             android:text="每日推荐"
             android:textColor="@color/text_main"
-            android:textSize="15sp"
+            android:textSize="13sp"
             android:textStyle="bold" />
 
         <Button
@@ -65,11 +65,24 @@
             android:layout_width="0dp"
             android:layout_height="52dp"
             android:layout_weight="1"
-            android:layout_marginLeft="6dp"
+            android:layout_marginLeft="4dp"
+            android:layout_marginRight="4dp"
             android:backgroundTint="@color/panel"
             android:text="心动模式"
             android:textColor="@color/text_main"
-            android:textSize="15sp"
+            android:textSize="13sp"
+            android:textStyle="bold" />
+
+        <Button
+            android:id="@+id/btnLocalMusic"
+            android:layout_width="0dp"
+            android:layout_height="52dp"
+            android:layout_weight="1"
+            android:layout_marginLeft="4dp"
+            android:backgroundTint="@color/panel"
+            android:text="本地音乐"
+            android:textColor="@color/text_main"
+            android:textSize="13sp"
             android:textStyle="bold" />
     </LinearLayout>
 
